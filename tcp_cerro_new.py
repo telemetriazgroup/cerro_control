@@ -1482,7 +1482,8 @@ def _resto_front(ruta):
 # El proxy público solo reenvía /cerroprieto/. Estas rutas también se atienden ahí,
 # además de en la raíz del puerto 9986.
 _PREFIJOS_API = (
-    "/serial", "/lecturas", "/reporte", "/historial-comandos",
+    "/serial", "/lecturas", "/lecturas-ripener", "/reporte", "/reporte-ripener",
+    "/historial-comandos",
     "/flujo", "/comando", "/comandos", "/config", "/cola",
     "/usuarios", "/cuenta", "/archivos", "/salir", "/sesion", "/intervencion",
     "/dispositivos", "/cerro", "/madurador",
@@ -1671,6 +1672,19 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._json(200, panel.lecturas(desde, hasta, ip, completo, _rol_de(self)))
             except PanelError as e:
                 self._json(e.status, {"ok": False, "detalle": e.detalle})
+        elif ruta == "/lecturas-ripener":
+            consulta = parse_qs(urlparse(self.path).query)
+            hoy = ahora().date().isoformat()
+            desde = (consulta.get("desde") or [hoy])[0]
+            hasta = (consulta.get("hasta") or [hoy])[0]
+            ip = (consulta.get("ip") or [None])[0]
+            if ip:
+                ip = ip.strip() or None
+            completo = (consulta.get("completo") or ["0"])[0] in ("1", "true", "si")
+            try:
+                self._json(200, panel.lecturas_ripener(desde, hasta, ip, completo))
+            except PanelError as e:
+                self._json(e.status, {"ok": False, "detalle": e.detalle})
         elif ruta == "/madurador":
             consulta = parse_qs(urlparse(self.path).query)
             try:
@@ -1744,6 +1758,27 @@ class ApiHandler(BaseHTTPRequestHandler):
                 ip = ip.strip() or None
             try:
                 cuerpo, tipo, nombre = panel.reporte(desde, hasta, ip, formato, _rol_de(self))
+            except PanelError as e:
+                self._json(e.status, {"ok": False, "detalle": e.detalle})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("Content-Disposition", f'attachment; filename="{nombre}"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(cuerpo)
+        elif ruta == "/reporte-ripener":
+            consulta = parse_qs(urlparse(self.path).query)
+            hoy = ahora().date().isoformat()
+            desde = (consulta.get("desde") or [hoy])[0]
+            hasta = (consulta.get("hasta") or [hoy])[0]
+            ip = (consulta.get("ip") or [None])[0]
+            formato = (consulta.get("formato") or ["xlsx"])[0]
+            if ip:
+                ip = ip.strip() or None
+            try:
+                cuerpo, tipo, nombre = panel.reporte_ripener(desde, hasta, ip, formato)
             except PanelError as e:
                 self._json(e.status, {"ok": False, "detalle": e.detalle})
                 return

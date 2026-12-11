@@ -75,6 +75,7 @@ CERRO_DIR/
   estado_vivo.json              último estado por IP, para un reinicio
   flujos.json                   pares, secuencias, reglas y corridas
   lecturas/YYYY-MM-DD.jsonl     un registro por STARCOOL_CONSULTA
+  lecturas_ripener/YYYY-MM-DD.jsonl  un registro por bloque RIPENER completo (18 campos)
   historial_cmd/YYYY-MM-DD.jsonl  comandos que no son el ciclo fijo
 ```
 
@@ -113,6 +114,16 @@ Temperaturas válidas de −50 a 60. El condensador en 35 °C o más se marca ca
 
 El visible de cada zona es el último valor que no fue reinicio. Los objetivos de fábrica, mientras nadie los guarde, son CO₂ 8 / 10 / 12 y O₂ 4 / 4 / 8. Si llega `SERVIDOR` con consigna y el panel no tiene objetivos fijados, se usan los del equipo.
 
+### `lecturas_ripener/YYYY-MM-DD.jsonl`
+
+Una línea por bloque `RIPENER:` completo (18 números, `mad_1`…`mad_18`):
+
+```json
+{"t":"2026-12-11T11:00:08-05:00","ip":"10.0.0.8","m":[0,20.0,27.1,27.6,27.2,26.4,27.5,0,0,0,63,0,0.0,20.7,90.0,38.5,0,0.4]}
+```
+
+Orden: power, set point, suministro, retorno, evaporador, condensador, USDA 1–4, humedad, ventilación, CO₂, O₂, set humedad, set CO₂, set etileno, nivel etileno. Rangos propios (humedad 0–99, etileno 0–350 ppm). En vivo muestra la sección **Equipo Ripener**; el histórico va en la pestaña **Histórico Ripener** (también visible al monitor). El serial crudo sigue en Serial; Madurador (9980) sigue solo admin.
+
 ### `panel_config.json`
 
 Objetivos por zona, si están fijados, el catálogo de comandos (`id`, `grupo`, `titulo`, `trama`, `descripcion`), el significado de cada campo de `STARCOOL_SALIDAS` y el nombre del etileno.
@@ -145,9 +156,9 @@ Copia del último estado por IP (gases, reefer, paso del ciclo) para que un rein
 
 ## Quién ve qué
 
-Monitor: En vivo e Histórico. En vivo ve las tarjetas del reefer, el estado de los objetivos y las zonas de CO₂ y O₂. En el histórico ve las gráficas, la tabla (lo más reciente arriba) y puede bajar Excel o PDF. No llama a comandos, catálogo, archivos, usuarios ni flujo: esas rutas responden 403.
+Monitor: En vivo, Histórico y Histórico Ripener. En vivo ve reefer, Equipo Ripener, objetivos y zonas de CO₂ y O₂. En los históricos ve gráficas, tabla y Excel/PDF. No llama a comandos, catálogo, archivos, usuarios, Madurador ni flujo: esas rutas responden 403.
 
-Superadmin: además Serial, Madurador, Comandos, Usuarios y Flujo de control, el análisis del histórico y la incorporación de un txt.
+Superadmin: además Serial, Madurador, Comandos, Usuarios y Flujo de control, el análisis del histórico de atmósfera y la incorporación de un txt.
 
 ## API que usa el frontend
 
@@ -159,8 +170,10 @@ El navegador las pide bajo `/cerroprieto/` para que el proxy inverso las reenví
 | GET `/sesion` | Usuario y rol |
 | GET `/serial?desde=&equipo=` | Estado en vivo, cada segundo. Al monitor se le vacían las líneas y la cola |
 | GET `/madurador?desde=` y POST `/madurador/enlaces` | Solo superadmin. Tráfico del TCP 9980 y URLs de reenvío |
-| GET `/lecturas?desde=&hasta=` | Puntos, tabla y análisis del rango |
-| GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango completo |
+| GET `/lecturas?desde=&hasta=` | Puntos, tabla y análisis del rango (atmósfera) |
+| GET `/lecturas-ripener?desde=&hasta=` | Serie y tabla del bloque RIPENER |
+| GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango de atmósfera |
+| GET `/reporte-ripener?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango Ripener |
 | GET `/historial-comandos` | Solo superadmin |
 | GET y POST `/flujo`, `/flujo/par`, `/flujo/secuencia`, `/flujo/regla`, `/flujo/proceso` y sus acciones | Flujo de control. El proceso de corrección espera dos lecturas y después cada comando hasta que el anterior salió. |
 | POST `/intervencion` y `/intervencion/quitar` | Ajuste que solo ve el monitor, en una hora, una zona y un gas. El administrador sigue viendo el dato principal y la diferencia. |

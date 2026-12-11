@@ -448,6 +448,83 @@ def interpretar_reefer(nums):
     return salida
 
 
+# RIPENER (mad_1…mad_18). Rangos según caso.mdd.
+CAMPOS_RIPENER = (
+    ("power", "Power", "power", ""),
+    ("set_point", "Set point", "set_temp", "°C"),
+    ("suministro", "Suministro", "temp_r", "°C"),
+    ("retorno", "Retorno", "temp_r", "°C"),
+    ("evaporador", "Evaporador", "temp_r", "°C"),
+    ("condensador", "Condensador", "temp_r", "°C"),
+    ("sensor_1", "USDA 1", "usda", "°C"),
+    ("sensor_2", "USDA 2", "usda", "°C"),
+    ("sensor_3", "USDA 3", "usda", "°C"),
+    ("sensor_4", "USDA 4", "usda", "°C"),
+    ("humedad", "Humedad", "hum_r", "%"),
+    ("ventilacion", "Ventilación", "cfm_r", "CFM"),
+    ("co2", "CO₂", "gas_r", "%"),
+    ("o2", "O₂", "gas_r", "%"),
+    ("sp_humedad", "Set humedad", "hum_r", "%"),
+    ("sp_co2", "Set CO₂", "gas_r", "%"),
+    ("sp_etileno", "Set etileno", "ppm", "ppm"),
+    ("etileno", "Etileno", "ppm", "ppm"),
+)
+PRINCIPALES_RIPENER = ("set_point", "retorno", "sp_humedad", "humedad", "co2", "etileno")
+
+
+def _campo_ripener(tipo, crudo, unidad):
+    n = _num(crudo)
+    if tipo == "power":
+        if n is None:
+            return None, "NA", "na"
+        entero = int(round(n))
+        if entero == 1:
+            return 1, "Encendido", "on"
+        if entero == 0:
+            return 0, "Apagado", "off"
+        return None, "NA", "na"
+    if n is None:
+        return None, "NA", "na"
+    if tipo == "set_temp" and -40 <= n <= 40:
+        return n, _texto_reefer(n, unidad), "ok"
+    if tipo == "temp_r" and -50 <= n <= 50:
+        clase = "caliente" if unidad == "°C" and n >= 35 else "ok"
+        return n, _texto_reefer(n, unidad), clase
+    if tipo == "usda" and n != 0 and -22 <= n <= 50:
+        return n, _texto_reefer(n, unidad), "ok"
+    if tipo == "hum_r" and 0 <= n <= 99:
+        return n, _texto_reefer(n, unidad), "ok"
+    if tipo == "cfm_r" and 0 <= n <= 225:
+        return n, _texto_reefer(n, unidad), "ok"
+    if tipo == "gas_r" and 0 <= n <= 25:
+        return n, _texto_reefer(n, unidad), "ok"
+    if tipo == "ppm" and 0 <= n <= 350:
+        return n, _texto_reefer(n, unidad), "ok"
+    return None, "NA", "na"
+
+
+def interpretar_ripener(nums):
+    nums = list(nums or [])
+    salida = []
+    for i, (clave, nombre, tipo, unidad) in enumerate(CAMPOS_RIPENER):
+        crudo = nums[i] if i < len(nums) else None
+        valor, texto, clase = _campo_ripener(tipo, crudo, unidad)
+        if clave == "condensador" and valor is not None and valor >= 35:
+            clase = "caliente"
+        elif clase == "caliente" and clave != "condensador":
+            clase = "ok"
+        salida.append({
+            "clave": clave,
+            "nombre": nombre,
+            "unidad": unidad,
+            "crudo": _num(crudo),
+            "valor": valor,
+            "texto": texto,
+            "clase": clase,
+        })
+    return salida
+
+
 def partir_csv(texto):
     if not texto:
         return []
@@ -602,6 +679,7 @@ class Panel:
     def __init__(self, base_dir):
         self.base = base_dir
         self.dir_lecturas = os.path.join(base_dir, "lecturas")
+        self.dir_lecturas_ripener = os.path.join(base_dir, "lecturas_ripener")
         self.ruta_config = os.path.join(base_dir, "panel_config.json")
         self.ruta_cola = os.path.join(base_dir, "cola_comandos.json")
         self.ruta_vivo = os.path.join(base_dir, "estado_vivo.json")
@@ -609,6 +687,7 @@ class Panel:
         self.ruta_interv = os.path.join(base_dir, "intervenciones.json")
         self.dir_cmd = os.path.join(base_dir, "historial_cmd")
         os.makedirs(self.dir_lecturas, exist_ok=True)
+        os.makedirs(self.dir_lecturas_ripener, exist_ok=True)
         os.makedirs(self.dir_cmd, exist_ok=True)
         self._lock = threading.Lock()
         self._ips = {}
@@ -1225,6 +1304,78 @@ class Panel:
             tipo = "application/pdf"
         return cuerpo, tipo, nombre
 
+    def lecturas_ripener(self, desde_s, hasta_s, ip=None, completo=False):
+        inicio, fin, aviso = _rango_busqueda(desde_s, hasta_s)
+        puntos = []
+        tabla = []
+        total = 0
+        paso = 1
+
+        def sirve(rec):
+            origen_ip = rec.get("ip")
+            if ip and origen_ip not in (ip, "archivo"):
+                return False
+            return _dentro(rec.get("t"), inicio, fin)
+
+        dia = inicio.date()
+        ultimo_dia = (fin - datetime.timedelta(seconds=1)).date()
+        while dia <= ultimo_dia:
+            ruta = os.path.join(self.dir_lecturas_ripener, dia.isoformat() + ".jsonl")
+            dia += datetime.timedelta(days=1)
+            if not os.path.exists(ruta):
+                continue
+            try:
+                fh = open(ruta, encoding="utf-8")
+            except OSError:
+                continue
+            with fh:
+                for linea in fh:
+                    rec = _linea_lectura_ripener(linea)
+                    if rec is None or not sirve(rec):
+                        continue
+                    campos = interpretar_ripener(rec.get("m"))
+                    total += 1
+                    if (total - 1) % paso == 0:
+                        puntos.append({
+                            "t": rec["t"],
+                            "valores": {c["clave"]: c["valor"] for c in campos},
+                        })
+                    if len(puntos) > 2000:
+                        del puntos[1::2]
+                        paso *= 2
+                    tabla.append({
+                        "t": rec["t"],
+                        "fecha": fmt_fecha(_parse_iso(rec.get("t"))),
+                        "ip": rec.get("ip"),
+                        "campos": campos,
+                    })
+        return {
+            "desde": inicio.isoformat(timespec="minutes"),
+            "hasta": (fin - datetime.timedelta(seconds=1)).isoformat(timespec="seconds"),
+            "ip": ip,
+            "aviso": aviso,
+            "total": total,
+            "grafica": len(puntos),
+            "muestreada": paso > 1,
+            "puntos": puntos,
+            "tabla": list(reversed(tabla if completo else tabla[-200:])),
+        }
+
+    def reporte_ripener(self, desde_s, hasta_s, ip, formato):
+        formato = (formato or "").lower()
+        if formato not in ("xlsx", "pdf"):
+            raise PanelError(400, "el formato es xlsx o pdf")
+        data = self.lecturas_ripener(desde_s, hasta_s, ip, completo=True)
+        filas = list(reversed(data["tabla"]))
+        nombre = f"ripener_{data['desde'][:13].replace(':', '')}_{data['hasta'][:13].replace(':', '')}.{formato}"
+        if formato == "xlsx":
+            cuerpo = _xlsx_reporte_ripener(filas, data.get("desde"), data.get("hasta"))
+            tipo = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        else:
+            cuerpo = _pdf_reporte_ripener(filas, data.get("desde"), data.get("hasta"))
+            tipo = "application/pdf"
+        return cuerpo, tipo, nombre
+
     def lecturas_del_dia(self, fecha):
         ruta = os.path.join(self.dir_lecturas, fecha.isoformat() + ".jsonl")
         if not os.path.exists(ruta):
@@ -1260,6 +1411,17 @@ class Panel:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, destino)
+            filas_r = info.pop("_filas_ripener", []) or []
+            if filas_r:
+                dest_r = os.path.join(self.dir_lecturas_ripener, fecha.isoformat() + ".jsonl")
+                tmp_r = dest_r + ".tmp"
+                with open(tmp_r, "w", encoding="utf-8") as fh:
+                    for rec in filas_r:
+                        fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_r, dest_r)
+            info["lecturas_ripener_archivo"] = len(filas_r)
             info["ok"] = True
             info["incorporado"] = True
             info["reemplazo"] = actuales > 0
@@ -1276,7 +1438,10 @@ class Panel:
             self._refrescar_bloque(est, cuando)
             return
         if est.get("bloque"):
+            previo = est.get("bloque")
             self._refrescar_bloque(est, cuando)
+            if previo == "ripener":
+                self._maybe_guardar_ripener(est, cuando)
             est["bloque"] = None
         if texto in ACKS:
             est["ultimo_ack"] = texto
@@ -1338,10 +1503,40 @@ class Panel:
     def _refrescar_bloque(self, est, cuando=None):
         if est.get("bloque") == "ripener":
             est["ripener"] = "".join(est.get("ripener_partes") or [])
+            if cuando is not None:
+                self._maybe_guardar_ripener(est, cuando)
         elif est.get("bloque") == "reefer":
             est["reefer"] = "".join(est.get("reefer_partes") or [])
             if cuando is not None and est.get("reefer"):
                 est["reefer_en"] = cuando
+
+    def _maybe_guardar_ripener(self, est, cuando):
+        nums = partir_csv(est.get("ripener") or "")
+        if len(nums) < 18:
+            return
+        m = [_num(v) for v in nums[:18]]
+        firma = tuple(m)
+        if est.get("ripener_firma") == firma:
+            return
+        est["ripener_firma"] = firma
+        est["ripener_en"] = cuando
+        self._append_lectura_ripener({
+            "t": cuando.isoformat(timespec="seconds"),
+            "ip": est["ip"],
+            "m": m,
+        })
+
+    def _append_lectura_ripener(self, rec):
+        dia = _parse_iso(rec["t"])
+        nombre = (dia or ahora()).date().isoformat() + ".jsonl"
+        ruta = os.path.join(self.dir_lecturas_ripener, nombre)
+        linea = json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n"
+        try:
+            with open(ruta, "a", encoding="utf-8") as fh:
+                fh.write(linea)
+                fh.flush()
+        except OSError as e:
+            print(f"❌ No se pudo guardar la lectura ripener: {e}")
 
     def _registrar_gases(self, est, crudo, cuando):
         nums = partir_csv(crudo)
@@ -1692,6 +1887,8 @@ class Panel:
             "compresores": compresores,
             "estados": estados,
             "reefer": interpretar_reefer(partir_csv(est.get("reefer") or "")),
+            "ripener": interpretar_ripener(partir_csv(est.get("ripener") or "")),
+            "ripener_en": fmt_fecha(est.get("ripener_en")),
             "rs": rs,
             "inyector": _armar_inyector(est.get("inyector") or "", est.get("inyector_flag") or ""),
             "salidas": self._armar_salidas(est.get("salidas") or ""),
@@ -1760,6 +1957,9 @@ class Panel:
             "humedad": [],
             "compresores": [],
             "estados": [],
+            "reefer": interpretar_reefer([]),
+            "ripener": interpretar_ripener([]),
+            "ripener_en": None,
             "rs": [],
             "inyector": _armar_inyector("", ""),
             "salidas": self._armar_salidas(""),
@@ -3008,6 +3208,19 @@ def _fila_reporte(fila):
     return celdas
 
 
+def _columnas_reporte_ripener():
+    return ["Fecha"] + [nombre for _clave, nombre, _tipo, _unidad in CAMPOS_RIPENER]
+
+
+def _fila_reporte_ripener(fila):
+    celdas = [fila.get("fecha") or ""]
+    por_clave = {c["clave"]: c for c in (fila.get("campos") or [])}
+    for clave, _nombre, _tipo, _unidad in CAMPOS_RIPENER:
+        campo = por_clave.get(clave) or {}
+        celdas.append(campo.get("texto") or "NA")
+    return celdas
+
+
 def _logo_png():
     base = os.path.dirname(os.path.abspath(__file__))
     for rel in ("frontend/dist/marca/logo-ztrack.png", "frontend/public/marca/logo-ztrack.png"):
@@ -3120,9 +3333,149 @@ def _xlsx_reporte(filas, desde="", hasta=""):
     return buf.getvalue()
 
 
+def _xlsx_reporte_ripener(filas, desde="", hasta=""):
+    import zipfile
+    from io import BytesIO
+    cabecera = _columnas_reporte_ripener()
+    filas_xml = []
+
+    def celda(ref, valor):
+        if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+            return f'<c r="{ref}"><v>{valor}</v></c>'
+        return f'<c r="{ref}" t="inlineStr"><is><t>{_xml(valor)}</t></is></c>'
+
+    def fila_xml(n, valores):
+        partes = []
+        for i, valor in enumerate(valores):
+            letra = chr(ord("A") + i) if i < 26 else "A" + chr(ord("A") + i - 26)
+            partes.append(celda(f"{letra}{n}", valor))
+        return f'<row r="{n}">{"".join(partes)}</row>'
+
+    filas_xml.append(fila_xml(1, ["ZTRACK"]))
+    filas_xml.append(fila_xml(2, ["Histórico Ripener"]))
+    filas_xml.append(fila_xml(3, [f"{desde}  a  {hasta}"]))
+    filas_xml.append(fila_xml(5, cabecera))
+    for n, fila in enumerate(filas, start=6):
+        filas_xml.append(fila_xml(n, _fila_reporte_ripener(fila)))
+    hoja = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData>' + "".join(filas_xml) + '</sheetData></worksheet>'
+    )
+    tipos = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    libro = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Ripener" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    libro_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>'
+    )
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", tipos)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("xl/workbook.xml", libro)
+        zf.writestr("xl/_rels/workbook.xml.rels", libro_rels)
+        zf.writestr("xl/worksheets/sheet1.xml", hoja)
+    return buf.getvalue()
+
+
 def _pdf_esc(texto):
     crudo = str(texto).encode("latin-1", "replace").decode("latin-1")
     return crudo.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_reporte_ripener(filas, desde, hasta):
+    cabecera = ["Fecha", "Pow", "SP", "Sum", "Ret", "Eva", "Cond", "U1", "U2", "U3", "U4",
+                "Hum", "CFM", "CO2", "O2", "SPH", "SPC", "SPE", "Eti"]
+    anchos = [70] + [28] * (len(cabecera) - 1)
+    filas_txt = []
+    for fila in filas:
+        valores = _fila_reporte_ripener(fila)
+        corto = []
+        for i, valor in enumerate(valores):
+            texto = "" if valor is None else str(valor)
+            if i > 0:
+                texto = texto.replace(" °C", "").replace(" %", "").replace(" CFM", "").replace(" ppm", "")
+                if texto == "Encendido":
+                    texto = "ON"
+                elif texto == "Apagado":
+                    texto = "OFF"
+            corto.append(texto)
+        filas_txt.append(corto)
+    alto, margen, fila_h = 595, 14, 10
+    y0 = alto - 48
+    capacidad = max(1, int((y0 - 24) / fila_h) - 1)
+    paginas = [filas_txt[i:i + capacidad] for i in range(0, max(1, len(filas_txt)), capacidad)] or [[]]
+    objetos = []
+    def agregar(cuerpo):
+        objetos.append(cuerpo)
+        return len(objetos)
+    kids = []
+    for indice, bloque in enumerate(paginas, start=1):
+        lineas = [
+            f"BT /F1 11 Tf 18 {alto - 20} Td ({_pdf_esc('ZTRACK')}) Tj ET",
+            f"BT /F1 8 Tf 78 {alto - 20} Td ({_pdf_esc('Historico Ripener   ' + str(desde or '') + '  a  ' + str(hasta or '') + '   pag ' + str(indice))}) Tj ET",
+        ]
+        y = y0
+        def pintar(valores, negrita):
+            nonlocal y
+            x = margen
+            fuente = "/F1 6 Tf"
+            for texto, ancho in zip(valores, anchos):
+                lineas.append(f"BT {fuente} {x:.1f} {y:.1f} Td ({_pdf_esc(texto)}) Tj ET")
+                x += ancho
+            y -= fila_h
+        pintar(cabecera, True)
+        for valores in bloque:
+            pintar(valores, False)
+        stream = "\n".join(lineas).encode("latin-1", "replace")
+        kids.append(agregar(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"))
+    recursos = agregar(b"<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>")
+    paginas_ids = []
+    for contenido in kids:
+        paginas_ids.append(agregar(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Contents {contenido} 0 R /Resources {recursos} 0 R >>".encode()
+        ))
+    hijos = " ".join(f"{n} 0 R" for n in paginas_ids)
+    paginas_obj = len(objetos) + 1
+    for pagina in paginas_ids:
+        objetos[pagina - 1] = objetos[pagina - 1].replace(b"/Parent 2 0 R", f"/Parent {paginas_obj} 0 R".encode())
+    agregar(f"<< /Type /Pages /Count {len(paginas_ids)} /Kids [{hijos}] >>".encode())
+    catalogo = agregar(f"<< /Type /Catalog /Pages {paginas_obj} 0 R >>".encode())
+    salida = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for i, cuerpo in enumerate(objetos, start=1):
+        offsets.append(len(salida))
+        salida.extend(f"{i} 0 obj\n".encode())
+        salida.extend(cuerpo)
+        salida.extend(b"\nendobj\n")
+    xref = len(salida)
+    salida.extend(f"xref\n0 {len(objetos) + 1}\n".encode())
+    salida.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        salida.extend(f"{off:010d} 00000 n \n".encode())
+    salida.extend(f"trailer << /Size {len(objetos) + 1} /Root {catalogo} 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+    return bytes(salida)
 
 
 def _pdf_reporte(filas, desde, hasta):
@@ -3419,6 +3772,19 @@ def _linea_lectura(linea):
     return rec
 
 
+def _linea_lectura_ripener(linea):
+    linea = linea.strip()
+    if not linea:
+        return None
+    try:
+        rec = json.loads(linea)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(rec, dict) or not rec.get("t") or not isinstance(rec.get("m"), list):
+        return None
+    return rec
+
+
 def _leer_json(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -3483,7 +3849,29 @@ def analizar_captura(ruta):
     partes = []
     en_reefer = False
     reefer_en = None
+    ripener = ""
+    partes_r = []
+    en_ripener = False
+    ripener_firma = None
     filas = []
+    filas_ripener = []
+
+    def cerrar_ripener(cuando):
+        nonlocal ripener, ripener_firma
+        nums = partir_csv(ripener)
+        if len(nums) < 18:
+            return
+        m = [_num(v) for v in nums[:18]]
+        firma = tuple(m)
+        if ripener_firma == firma:
+            return
+        ripener_firma = firma
+        filas_ripener.append({
+            "t": cuando.isoformat(timespec="seconds"),
+            "ip": "archivo",
+            "m": m,
+        })
+
     for hora, texto in _marcas_log(ruta):
         try:
             cuando = datetime.datetime.combine(
@@ -3491,12 +3879,30 @@ def analizar_captura(ruta):
             )
         except ValueError:
             continue
+        if en_ripener and CONTINUACION.match(texto):
+            partes_r.append(texto)
+            ripener = "".join(partes_r)
+            cerrar_ripener(cuando)
+            continue
         if en_reefer and CONTINUACION.match(texto):
             partes.append(texto)
             reefer = "".join(partes)
             reefer_en = cuando
             continue
+        if en_ripener:
+            cerrar_ripener(cuando)
+            en_ripener = False
         en_reefer = False
+        if texto == "RIPENER:" or (
+            texto.startswith("RIPENER:") and CONTINUACION.match(texto[8:])
+        ):
+            en_ripener = True
+            resto = texto[8:]
+            partes_r = [resto] if resto else []
+            ripener = "".join(partes_r)
+            if ripener:
+                cerrar_ripener(cuando)
+            continue
         if texto.startswith("REEFER_QUEST:"):
             en_reefer = True
             resto = texto.split(":", 1)[1]
@@ -3518,6 +3924,8 @@ def analizar_captura(ruta):
         if reefer and reefer_en is not None and 0 <= (cuando - reefer_en).total_seconds() <= 15:
             rec["r"] = [_num(v) for v in partir_csv(reefer)[:16]]
         filas.append(rec)
+    if en_ripener:
+        cerrar_ripener(datetime.datetime.combine(fecha, datetime.time(23, 59, 59), tzinfo=ZONA))
     if not filas:
         raise PanelError(400, "el archivo no trae ninguna STARCOOL_CONSULTA")
     return {
@@ -3526,7 +3934,9 @@ def analizar_captura(ruta):
         "nombre": os.path.basename(ruta),
         "lecturas_archivo": len(filas),
         "con_reefer": sum(1 for rec in filas if rec.get("r")),
+        "lecturas_ripener_archivo": len(filas_ripener),
         "_filas": filas,
+        "_filas_ripener": filas_ripener,
     }
 
 
@@ -4123,6 +4533,37 @@ def _test_intervencion(tmp):
     assert limpio["tabla"][0]["zonas"][1]["co2"]["delta"] == 0
 
 
+def _test_ripener(tmp):
+    p = Panel(tmp)
+    ip = "10.9.9.9"
+    csv = "0,20.0,27.1,27.6,27.2,26.4,27.5,0.0,0.0,0.0,63,0,0.0,20.7,90.0,38.5,0,0.4"
+    p.linea(ip, "RIPENER:")
+    p.linea(ip, "0,20.0,27.1,27.6,27.2,26.4")
+    p.linea(ip, ",27.5,0.0,0.0,0.0,63")
+    p.linea(ip, ",0,0.0,20.7,90.0,38.5,0,0.4")
+    p.linea(ip, "RIPENER:ETILENO")
+    vista = p.vista(ip)
+    por = {c["clave"]: c for c in vista["ripener"]}
+    assert por["set_point"]["valor"] == 20.0
+    assert por["retorno"]["valor"] == 27.6
+    assert por["humedad"]["valor"] == 63.0
+    assert por["sp_humedad"]["valor"] == 90.0
+    assert por["co2"]["valor"] == 0.0
+    assert por["etileno"]["valor"] == 0.4
+    assert por["power"]["valor"] == 0
+    assert por["sensor_2"]["valor"] is None
+    data = p.lecturas_ripener(ahora().date().isoformat(), ahora().date().isoformat(), completo=True)
+    assert data["total"] == 1
+    assert data["puntos"][0]["valores"]["retorno"] == 27.6
+    assert data["tabla"][0]["campos"][17]["valor"] == 0.4
+    campos = interpretar_ripener([float(x) for x in csv.split(",")])
+    assert len(campos) == 18
+    cuerpo, tipo, nombre = p.reporte_ripener(ahora().date().isoformat(), ahora().date().isoformat(), None, "xlsx")
+    assert tipo.startswith("application/")
+    assert nombre.endswith(".xlsx")
+    assert len(cuerpo) > 100
+
+
 def _test_union_api(tmp):
     p = Panel(tmp)
     os.makedirs(p.dir_lecturas, exist_ok=True)
@@ -4162,7 +4603,7 @@ def _test_union_api(tmp):
 def _probar():
     import shutil
     import tempfile
-    for fn in (_test_reconstruccion, _test_flecha, _test_cola, _test_historico, _test_comandos, _test_importar, _test_flujo, _test_corrida_proceso, _test_intervencion, _test_union_api):
+    for fn in (_test_reconstruccion, _test_flecha, _test_cola, _test_historico, _test_comandos, _test_importar, _test_flujo, _test_corrida_proceso, _test_intervencion, _test_ripener, _test_union_api):
         tmp = tempfile.mkdtemp()
         try:
             fn(tmp)

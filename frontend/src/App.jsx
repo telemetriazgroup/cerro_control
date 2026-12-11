@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { esAdmin, jget, nombreRol, ruta } from "./api.js";
 import Live from "./Live.jsx";
 import History from "./History.jsx";
+import HistoryRipener from "./HistoryRipener.jsx";
 import Serial from "./Serial.jsx";
 import Comandos from "./Comandos.jsx";
 import Usuarios, { Perfil } from "./Usuarios.jsx";
@@ -11,6 +12,7 @@ import Madurador from "./Madurador.jsx";
 const BASE = [
   ["vivo", "En vivo"],
   ["hist", "Histórico"],
+  ["hist_ripener", "Histórico Ripener"],
 ];
 const EXTRA = [
   ["serial", "Serial"],
@@ -23,6 +25,7 @@ const EXTRA = [
 const TITULOS = {
   vivo: "Estatus",
   hist: "Histórico",
+  hist_ripener: "Histórico Ripener",
   serial: "Serial",
   madurador: "Madurador",
   cmd: "Comandos",
@@ -138,8 +141,9 @@ export default function App() {
               onListo={cuenta => setMio({ nombres: cuenta.nombres || "", apellidos: cuenta.apellidos || "" })}
             />
           )}
-          {!perfil && actual === "vivo" && <Live panel={panel} admin={admin} onAviso={onAviso} onHistorico={() => ir("hist")} />}
+          {!perfil && actual === "vivo" && <Live panel={panel} admin={admin} onAviso={onAviso} onHistorico={() => ir("hist")} onHistoricoRipener={() => ir("hist_ripener")} />}
           {!perfil && actual === "hist" && <History hoy={snap?.hoy} admin={admin} onAviso={onAviso} />}
+          {!perfil && actual === "hist_ripener" && <HistoryRipener hoy={snap?.hoy} onAviso={onAviso} />}
           {!perfil && admin && actual === "serial" && <Serial lineas={snap?.lineas} enlaces={snap?.enlaces} comandos={snap?.config?.comandos} panel={panel} onAviso={onAviso} />}
           {!perfil && admin && actual === "madurador" && <Madurador onAviso={onAviso} />}
           {!perfil && admin && actual === "cmd" && <Comandos comandos={snap?.config?.comandos} cola={snap?.cola} hoy={snap?.hoy} onAviso={onAviso} />}
@@ -173,6 +177,9 @@ function Icono({ nombre }) {
   }
   if (nombre === "hist") {
     return <svg {...comun}><path d="M4 19V5" /><path d="M4 19h16" /><path d="M8 15l3-4 3 2 4-6" /></svg>;
+  }
+  if (nombre === "hist_ripener") {
+    return <svg {...comun}><path d="M4 19V5" /><path d="M4 19h16" /><path d="M8 16V10" /><path d="M12 16V7" /><path d="M16 16v-3" /></svg>;
   }
   if (nombre === "serial") {
     return <svg {...comun}><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></svg>;

@@ -7,11 +7,13 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: Object.fromEntries([
-      "/serial", "/lecturas", "/reporte", "/flujo", "/comando", "/comandos",
+      "/serial", "/lecturas", "/lecturas-ripener", "/reporte", "/reporte-ripener",
+      "/flujo", "/comando", "/comandos",
       "/config", "/cola", "/usuarios", "/cuenta", "/sesion", "/salir",
       "/archivos", "/historial-comandos", "/intervencion", "/madurador", "/salud",
       "/cerroprieto/login", "/cerroprieto/serial", "/cerroprieto/lecturas",
-      "/cerroprieto/reporte", "/cerroprieto/flujo", "/cerroprieto/comando",
+      "/cerroprieto/lecturas-ripener", "/cerroprieto/reporte", "/cerroprieto/reporte-ripener",
+      "/cerroprieto/flujo", "/cerroprieto/comando",
       "/cerroprieto/comandos", "/cerroprieto/config", "/cerroprieto/cola",
       "/cerroprieto/usuarios", "/cerroprieto/cuenta", "/cerroprieto/sesion",
       "/cerroprieto/salir", "/cerroprieto/archivos", "/cerroprieto/historial-comandos",

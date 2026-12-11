@@ -19,6 +19,30 @@ const EXTRA = [
   ["sp_co2", "SP CO₂", "gas", "#15803d"],
 ];
 
+const RIPENER_PRINCIPAL = [
+  ["power", "Equipo", "equipo", "#16a34a"],
+  ["set_point", "Setpoint", "gota", "#7c5cbf"],
+  ["retorno", "Retorno", "termo", "#38bdf8"],
+  ["sp_humedad", "Set humedad", "gota", "#0284c7"],
+  ["humedad", "Nivel humedad", "gota", "#0ea5e9"],
+  ["co2", "Nivel CO₂", "gas", "#1b7f4a"],
+  ["etileno", "Nivel etileno", "gas", "#b7791f"],
+];
+
+const RIPENER_EXTRA = [
+  ["suministro", "Suministro", "termo", "#3b82f6"],
+  ["evaporador", "Evaporador", "frio", "#8b5cf6"],
+  ["condensador", "Condensador", "calor", "#f59e0b"],
+  ["sensor_1", "USDA 1", "termo", "#64748b"],
+  ["sensor_2", "USDA 2", "termo", "#64748b"],
+  ["sensor_3", "USDA 3", "termo", "#64748b"],
+  ["sensor_4", "USDA 4", "termo", "#64748b"],
+  ["ventilacion", "Ventilación", "aire", "#64748b"],
+  ["o2", "Nivel O₂", "gas", "#2563eb"],
+  ["sp_co2", "Set CO₂", "gas", "#15803d"],
+  ["sp_etileno", "Set etileno", "gas", "#92400e"],
+];
+
 function campo(reefer, clave) {
   return (reefer || []).find(c => c.clave === clave) || {};
 }
@@ -43,11 +67,13 @@ function valorCampo(clave, c) {
   return textoNum(c.valor);
 }
 
-export default function Live({ panel, admin, onAviso, onHistorico }) {
+export default function Live({ panel, admin, onAviso, onHistorico, onHistoricoRipener }) {
   const p = panel || {};
   const reefer = p.reefer || [];
+  const ripener = p.ripener || [];
   const objetivos = p.objetivos || { co2: {}, o2: {} };
   const [obj, setObj] = useState(null);
+  const [ripenerAbierto, setRipenerAbierto] = useState(false);
   const [abierto, setAbierto] = useState(false);
   const editando = obj || {
     co2: { 1: objetivos.co2?.["1"] ?? "", 2: objetivos.co2?.["2"] ?? "", 3: objetivos.co2?.["3"] ?? "" },
@@ -126,6 +152,43 @@ export default function Live({ panel, admin, onAviso, onHistorico }) {
         </div>
       )}
 
+      <h3 className="kicker" style={{ marginTop: 22 }}>Equipo Ripener</h3>
+      <p className="leyenda">
+        Lectura del bloque RIPENER{p.ripener_en ? " · " + p.ripener_en : ""}.
+        Principales: setpoint, retorno, humedad y gases del madurador.
+      </p>
+      <div className="estatus">
+        {RIPENER_PRINCIPAL.map(([clave, nombre, icono, color]) => {
+          const c = campo(ripener, clave);
+          const valor = valorCampo(clave, c);
+          const unidad = clave === "power" || valor === "—" ? "" : (c.unidad || "");
+          const clase = clave === "power"
+            ? (valor === "ON" ? "ok" : valor === "OFF" ? "danger" : "")
+            : (c.clase === "caliente" ? "caliente" : "");
+          return <Tarjeta key={"r" + clave} nombre={nombre} icono={icono} color={color} clase={clase} valor={valor} unidad={unidad} />;
+        })}
+      </div>
+      <button className="plegado" type="button" onClick={() => setRipenerAbierto(v => !v)} aria-expanded={ripenerAbierto}>
+        <span className="plegado-izq">
+          <IconoMini nombre="lista" />
+          <span>
+            <strong>{ripenerAbierto ? "Ocultar datos del ripener" : "Ver más datos del ripener"}</strong>
+            <small>Sensores USDA, ventilación, O₂ y consignas del mismo RIPENER.</small>
+          </span>
+        </span>
+        <span className={ripenerAbierto ? "chev abierto" : "chev"}>⌄</span>
+      </button>
+      {ripenerAbierto && (
+        <div className="estatus" style={{ marginTop: 12 }}>
+          {RIPENER_EXTRA.map(([clave, nombre, icono, color]) => {
+            const c = campo(ripener, clave);
+            const valor = valorCampo(clave, c);
+            const unidad = clave === "power" || valor === "—" ? "" : (c.unidad || "");
+            return <Tarjeta key={"rx" + clave} nombre={c.nombre || nombre} icono={icono} color={color} valor={valor} unidad={unidad} />;
+          })}
+        </div>
+      )}
+
       <h3 className="kicker" style={{ marginTop: 22 }}>Atmósfera por zona</h3>
       <p className="leyenda">Objetivos — {textoObj}. {p.objetivos_origen === "equipo" ? "Consigna del equipo." : p.objetivos_origen === "panel" ? "Guardados en el panel." : "Valores de fábrica hasta que se guarden."}</p>
       <div className="zonas">
@@ -169,6 +232,7 @@ export default function Live({ panel, admin, onAviso, onHistorico }) {
           <p>Gases, temperaturas del reefer y la tabla del mismo ciclo. Lo más reciente queda arriba.</p>
         </div>
         <button className="secundario" type="button" onClick={onHistorico}>Abrir histórico</button>
+        {onHistoricoRipener && <button className="secundario" type="button" onClick={onHistoricoRipener}>Histórico Ripener</button>}
       </div>
     </section>
   );
