@@ -20,7 +20,6 @@ const EXTRA = [
 ];
 
 const RIPENER_PRINCIPAL = [
-  ["power", "Equipo", "equipo", "#16a34a"],
   ["set_point", "Setpoint", "gota", "#7c5cbf"],
   ["retorno", "Retorno", "termo", "#38bdf8"],
   ["sp_humedad", "Set humedad", "gota", "#0284c7"],
@@ -81,6 +80,7 @@ export default function Live({ panel, admin, onAviso, onHistorico, onHistoricoRi
   };
   const power = campo(reefer, "power");
   const equipo = textoEquipo(power);
+  const equipoRipener = textoEquipo(campo(ripener, "power"));
   const enLinea = !p.sin_datos && (p.segundos == null || p.segundos < 180);
 
   async function guardarObjetivos(ev) {
@@ -156,17 +156,18 @@ export default function Live({ panel, admin, onAviso, onHistorico, onHistoricoRi
       <p className="leyenda">
         Lectura del bloque RIPENER{p.ripener_en ? " · " + p.ripener_en : ""}.
         Principales: setpoint, retorno, humedad y gases del madurador.
+        {equipoRipener === "ON" ? " Equipo encendido." : equipoRipener === "OFF" ? " Equipo apagado." : ""}
       </p>
-      <div className="estatus">
-        {RIPENER_PRINCIPAL.map(([clave, nombre, icono, color]) => {
-          const c = campo(ripener, clave);
-          const valor = valorCampo(clave, c);
-          const unidad = clave === "power" || valor === "—" ? "" : (c.unidad || "");
-          const clase = clave === "power"
-            ? (valor === "ON" ? "ok" : valor === "OFF" ? "danger" : "")
-            : (c.clase === "caliente" ? "caliente" : "");
-          return <Tarjeta key={"r" + clave} nombre={nombre} icono={icono} color={color} clase={clase} valor={valor} unidad={unidad} />;
-        })}
+      <div className={"ripener-marco" + (equipoRipener === "ON" ? " on" : equipoRipener === "OFF" ? " off" : "")}>
+        <div className="estatus">
+          {RIPENER_PRINCIPAL.map(([clave, nombre, icono, color]) => {
+            const c = campo(ripener, clave);
+            const valor = valorCampo(clave, c);
+            const unidad = valor === "—" ? "" : (c.unidad || "");
+            const clase = c.clase === "caliente" ? "caliente" : "";
+            return <Tarjeta key={"r" + clave} nombre={nombre} icono={icono} color={color} clase={clase} valor={valor} unidad={unidad} />;
+          })}
+        </div>
       </div>
       <button className="plegado" type="button" onClick={() => setRipenerAbierto(v => !v)} aria-expanded={ripenerAbierto}>
         <span className="plegado-izq">

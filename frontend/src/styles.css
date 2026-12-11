@@ -129,6 +129,22 @@ button { cursor: pointer; }
 .tarjeta.danger .valor { color: var(--rojo); }
 .meta { margin-top: 4px; font-size: 12px; color: var(--suave); }
 
+.ripener-marco {
+  border: 2px solid var(--linea);
+  border-radius: 14px;
+  padding: 12px;
+  background: #fff;
+}
+.ripener-marco.on {
+  border-color: var(--verde);
+  background: #f4fdf7;
+}
+.ripener-marco.off {
+  border-color: var(--rojo);
+  background: #fff5f5;
+}
+.ripener-marco .estatus { margin: 0; }
+
 .zonas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .zona { border: 1px solid var(--linea); border-radius: 14px; padding: 14px; background: #fff; }
 .zona.activa { background: #e8f7ee; border-color: #86efac; }
