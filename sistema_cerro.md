@@ -23,14 +23,17 @@ Arranque: `python tcp_cerro_new.py` desde esta carpeta. En Docker el directorio 
 
 | Puerto | Uso |
 |---|---|
+| 9980 | TCP madurador (JSON → enlaces). Variable `CERRO_MADURADOR_PORT`. Absorbe `tcp_madurador.py`. |
 | 9985 | TCP de equipos. Variable `CERRO_TCP_PORT`. |
 | 9986 | HTTP del panel y de la API. Variable `CERRO_API_PORT`. |
 
-`GET /salud` responde `{"ok": true}` sin sesión. Es el chequeo del contenedor.
+`GET /salud` responde sin sesión. Incluye el estado de los listeners TCP (`tcp.cerro` y `tcp.madurador`). Si algún puerto dejó de escuchar, `ok` es false y el código HTTP es 503 (el contenedor puede reiniciar el proceso).
+
+Los puertos **9980** y **9985** quedan en `listen` aunque no haya ningún equipo. Cerrar una sesión inactiva (120 s sin datos) solo suelta ese socket de cliente; el puerto sigue disponible para cuando el equipo vuelva horas o días después. Un vigilante revisa los listeners cada 60 s (`CERRO_VIGILANTE_SEG`) y, si uno murió, lo vuelve a abrir. Además, a las 03:00 America/Lima (`CERRO_REINICIO_TCP_HORA`, o `-1` para no rotar) se recrean los dos listeners una vez al día. Las sesiones que ya estaban abiertas no se cortan al rotar el `listen`.
 
 ## Dos canales en el mismo TCP
 
-Cada conexión entra por 9985. Lo primero que se reconoce decide el canal. Una IP puede tener varias conexiones; como máximo 30. A los 120 s sin datos se cierra.
+Cada conexión entra por 9985. Lo primero que se reconoce decide el canal. Una IP puede tener varias conexiones; como máximo 30. A los 120 s sin datos se cierra esa sesión de cliente.
 
 ### Atmósfera controlada (Cerro Prieto)
 
@@ -49,6 +52,10 @@ Si el texto es un objeto JSON con campo `i` (el identificador del equipo), no es
 
 La respuesta de TermoKing se devuelve por el mismo socket. Si alguno de los dos POST falla, el JSON se anota en `cerro_api_pendiente.jsonl` y un hilo lo reintenta cada 30 s hasta que los dos acepten.
 
+### Madurador (puerto 9980)
+
+Canal aparte del Serial 9985. El mismo proceso escucha el 9980: recibe JSON, lo publica en dos enlaces configurables y responde al socket con el cuerpo del primero (TermoKing). La pestaña **Madurador** (solo superadmin) muestra el tráfico en vivo y permite editar las URLs. Esas URLs viven en `madurador_enlaces.json` y no dependen de `CERRO_API_URL` / `CERRO_API_URL2`. Si un POST falla, el payload va a `madurador_api_pendiente.jsonl` y se reintenta cada 30 s. El log diario es `madurador_DD_MM_YYYY.txt`. `tcp_madurador.py` queda absorbido: no hace falta ejecutarlo aparte.
+
 ## Carpeta de datos
 
 `CERRO_DIR` (si no está definida, el directorio desde el que se lanzó el proceso). `CERRO_LOGS` es la carpeta de los txt que se suben para incorporar; si no está definida, es `datos/` junto al código.
@@ -59,6 +66,9 @@ CERRO_DIR/
   cerro_emergencia_DD_MM_YYYY.txt   solo si el log del día no se pudo escribir
   registros/<ip>/cerro_DD_MM_YYYY.txt   el mismo serial, separado por IP
   cerro_api_pendiente.jsonl     JSON que todavía no llegó a los dos enlaces
+  madurador_enlaces.json        URLs TermoKing y Datos del puerto 9980
+  madurador_api_pendiente.jsonl JSON del 9980 pendiente de reenvío
+  madurador_DD_MM_YYYY.txt      log crudo del canal madurador
   usuarios.json                 cuentas del panel
   panel_config.json             objetivos, catálogo, salidas, etileno
   cola_comandos.json            comandos pendientes y en vuelo
@@ -137,7 +147,7 @@ Copia del último estado por IP (gases, reefer, paso del ciclo) para que un rein
 
 Monitor: En vivo e Histórico. En vivo ve las tarjetas del reefer, el estado de los objetivos y las zonas de CO₂ y O₂. En el histórico ve las gráficas, la tabla (lo más reciente arriba) y puede bajar Excel o PDF. No llama a comandos, catálogo, archivos, usuarios ni flujo: esas rutas responden 403.
 
-Superadmin: además Serial, Comandos, Usuarios y Flujo de control, el análisis del histórico y la incorporación de un txt.
+Superadmin: además Serial, Madurador, Comandos, Usuarios y Flujo de control, el análisis del histórico y la incorporación de un txt.
 
 ## API que usa el frontend
 
@@ -148,6 +158,7 @@ El navegador las pide bajo `/cerroprieto/` para que el proxy inverso las reenví
 | POST `/cerroprieto/login`, POST `/salir` | Entrar y salir. La puerta visible es `/cerroprieto/login` |
 | GET `/sesion` | Usuario y rol |
 | GET `/serial?desde=&equipo=` | Estado en vivo, cada segundo. Al monitor se le vacían las líneas y la cola |
+| GET `/madurador?desde=` y POST `/madurador/enlaces` | Solo superadmin. Tráfico del TCP 9980 y URLs de reenvío |
 | GET `/lecturas?desde=&hasta=` | Puntos, tabla y análisis del rango |
 | GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango completo |
 | GET `/historial-comandos` | Solo superadmin |

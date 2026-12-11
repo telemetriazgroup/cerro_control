@@ -41,18 +41,45 @@ _sesiones = {}
 _sesiones_lock = threading.Lock()
 _fallos_login = {}
 MAX_POR_IP = 30           # máx. conexiones simultáneas por IP (cierra las más viejas)
-IDLE_TIMEOUT = 120        # segundos sin datos → cerrar conexión y liberar slot
+IDLE_TIMEOUT = 120        # segundos sin datos → cerrar esa sesión de cliente (el puerto sigue en listen)
 BACKLOG = 256
 REINTENTOS_ARCHIVO = 5
 REINTENTOS_API = 3
 REINICIO_SERVIDOR_SEG = 3
+VIGILANTE_TCP_SEG = int(os.environ.get("CERRO_VIGILANTE_SEG", "60"))
+# Hora America/Lima (0–23) para rotar los listeners una vez al día. -1 desactiva la rotación.
+REINICIO_TCP_HORA = int(os.environ.get("CERRO_REINICIO_TCP_HORA", "3"))
 MAX_CUERPO_HTTP = 65536
 DIR_REGISTROS = "registros"
 panel = Panel(BASE_DIR)
 
+# Listeners activos: el vigilante los cierra si el puerto deja de aceptar o en la rotación diaria.
+_listeners = {
+    "cerro": {"sock": None, "puerto": PORT, "gen": 0},
+    "madurador": {"sock": None, "puerto": None, "gen": 0},  # puerto se fija tras leer MADURADOR_PORT
+}
+_listeners_lock = threading.Lock()
+
 API_URL = os.environ.get("CERRO_API_URL", "http://161.132.53.51:9050/TermoKing/")
 API_URL2 = os.environ.get("CERRO_API_URL2", "http://161.132.206.104:9050/Datos/")
 ARCHIVO_API_PENDIENTE = os.path.join(BASE_DIR, "cerro_api_pendiente.jsonl")
+
+# Canal madurador (TCP 9980): independiente del serial 9985.
+MADURADOR_PORT = int(os.environ.get("CERRO_MADURADOR_PORT", "9980"))
+MADURADOR_ENLACES_RUTA = os.path.join(BASE_DIR, "madurador_enlaces.json")
+MADURADOR_API_PENDIENTE = os.path.join(BASE_DIR, "madurador_api_pendiente.jsonl")
+MADURADOR_ENLACES_FABRICA = {
+    "termoking": "http://161.132.53.51:9050/TermoKing/",
+    "datos": "http://161.132.206.104:9050/Datos/",
+}
+_listeners["madurador"]["puerto"] = MADURADOR_PORT
+_madurador_lock = threading.Lock()
+_madurador_enlaces_lock = threading.Lock()
+_madurador_pendiente_lock = threading.Lock()
+_madurador_seq = 0
+_madurador_lineas = deque(maxlen=800)
+_madurador_enlaces = None
+_madurador_ultimo = None
 
 # Firma del controlador de cámara (tramas del ciclo RIPENER / STARCOOL / REEFER).
 MARCADORES_CERRO = (
@@ -335,6 +362,376 @@ def _reintentar_api_pendientes():
 
         except Exception as e:
             print(f"⚠️ Error en reintento de API pendientes: {e}")
+
+
+# --- Madurador (puerto 9980) -------------------------------------------------
+
+def _madurador_cargar_enlaces():
+    global _madurador_enlaces
+    with _madurador_enlaces_lock:
+        if _madurador_enlaces is not None:
+            return dict(_madurador_enlaces)
+        data = None
+        try:
+            with open(MADURADOR_ENLACES_RUTA, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            data = None
+        if not isinstance(data, dict):
+            data = dict(MADURADOR_ENLACES_FABRICA)
+        enlaces = {
+            "termoking": str(data.get("termoking") or MADURADOR_ENLACES_FABRICA["termoking"]).strip(),
+            "datos": str(data.get("datos") or MADURADOR_ENLACES_FABRICA["datos"]).strip(),
+        }
+        _madurador_enlaces = enlaces
+        return dict(enlaces)
+
+
+def _madurador_url_ok(url):
+    texto = str(url or "").strip()
+    if not texto or len(texto) > 500:
+        return False
+    bajo = texto.lower()
+    return bajo.startswith("http://") or bajo.startswith("https://")
+
+
+def guardar_madurador_enlaces(data):
+    if not isinstance(data, dict):
+        raise ErrorComando(400, "los enlaces deben ser un objeto")
+    termoking = str(data.get("termoking") or "").strip()
+    datos = str(data.get("datos") or "").strip()
+    if not _madurador_url_ok(termoking) or not _madurador_url_ok(datos):
+        raise ErrorComando(400, "cada enlace debe ser una URL http o https")
+    enlaces = {"termoking": termoking, "datos": datos}
+    with _madurador_enlaces_lock:
+        global _madurador_enlaces
+        _madurador_enlaces = enlaces
+        tmp = MADURADOR_ENLACES_RUTA + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(enlaces, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, MADURADOR_ENLACES_RUTA)
+    return {"enlaces": dict(enlaces)}
+
+
+def _madurador_publicar(ip, flujo, texto):
+    global _madurador_seq
+    with _madurador_lock:
+        _madurador_seq += 1
+        _madurador_lineas.append({
+            "n": _madurador_seq,
+            "hora": ahora().strftime("%H:%M:%S"),
+            "ip": ip,
+            "flujo": flujo,
+            "texto": texto if len(texto) <= 2000 else texto[:2000] + "…",
+        })
+
+
+def _madurador_guardar_archivo(mensaje, timestamp, ip=None):
+    fecha_actual = timestamp.strftime("%d_%m_%Y")
+    hora = timestamp.strftime("%H:%M:%S")
+    prefijo = f"[{ip}] " if ip else ""
+    linea = f"[{hora}] {prefijo}{mensaje}\n"
+    ruta = os.path.join(BASE_DIR, f"madurador_{fecha_actual}.txt")
+    try:
+        with open(ruta, "a", encoding="utf-8") as fh:
+            fh.write(linea)
+            fh.flush()
+    except OSError as e:
+        print(f"❌ No se pudo guardar log madurador: {e}")
+
+
+def _madurador_guardar_pendiente(mensaje_json):
+    registro = {
+        "timestamp": ahora().isoformat(),
+        "payload": mensaje_json,
+    }
+    with _madurador_pendiente_lock:
+        try:
+            with open(MADURADOR_API_PENDIENTE, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(registro, ensure_ascii=False) + "\n")
+                fh.flush()
+        except OSError as e:
+            print(f"❌ No se pudo guardar JSON pendiente madurador: {e}")
+
+
+def _madurador_procesar_json(mensaje_json, conn, ip):
+    global _madurador_ultimo
+    enlaces = _madurador_cargar_enlaces()
+    respuesta_api1 = "sin envio"
+    enviado_ok = True
+    compacto = json.dumps(mensaje_json, ensure_ascii=False, separators=(",", ":"))
+    _madurador_publicar(ip, "in", compacto)
+
+    response = _post_api(enlaces["termoking"], mensaje_json)
+    if response is not None:
+        respuesta_api1 = response.text
+        _madurador_publicar(ip, "api1", f"{response.status_code} {respuesta_api1[:500]}")
+        print(f"🌐 Madurador API 1 respondió: {respuesta_api1[:200]}")
+    else:
+        enviado_ok = False
+        _madurador_publicar(ip, "api1", "error: sin respuesta")
+        print("❌ Madurador API 1 no respondió")
+
+    response2 = _post_api(enlaces["datos"], mensaje_json)
+    if response2 is not None:
+        _madurador_publicar(ip, "api2", f"{response2.status_code} {response2.text[:500]}")
+        print(f"📡 Madurador API 2 respondió: {response2.text[:200]}")
+    else:
+        enviado_ok = False
+        _madurador_publicar(ip, "api2", "error: sin respuesta")
+        print("❌ Madurador API 2 no respondió")
+
+    if not enviado_ok:
+        _madurador_guardar_pendiente(mensaje_json)
+
+    _madurador_ultimo = {
+        "cuando": ahora().isoformat(timespec="seconds"),
+        "ip": ip,
+        "termoking": response is not None,
+        "datos": response2 is not None,
+        "enlaces": enlaces,
+    }
+
+    try:
+        conn.sendall(respuesta_api1.encode("utf-8"))
+        _madurador_publicar(ip, "out", respuesta_api1[:500])
+    except OSError:
+        _madurador_publicar(ip, "out", "error: no se pudo devolver la respuesta")
+        print(f"⚠️ Madurador: no se pudo devolver respuesta a {ip}")
+
+
+def _madurador_reintentar_pendientes():
+    while True:
+        time.sleep(30)
+        try:
+            if not os.path.exists(MADURADOR_API_PENDIENTE):
+                continue
+            with _madurador_pendiente_lock:
+                with open(MADURADOR_API_PENDIENTE, "r", encoding="utf-8") as fh:
+                    lineas = [ln.strip() for ln in fh if ln.strip()]
+            if not lineas:
+                continue
+            enlaces = _madurador_cargar_enlaces()
+            pendientes = []
+            for linea in lineas:
+                try:
+                    registro = json.loads(linea)
+                    payload = registro["payload"]
+                except (json.JSONDecodeError, KeyError, TypeError):
+                    continue
+                ok1 = _post_api(enlaces["termoking"], payload) is not None
+                ok2 = _post_api(enlaces["datos"], payload) is not None
+                if ok1 and ok2:
+                    print("✅ Madurador: JSON pendiente reenviado")
+                else:
+                    pendientes.append(linea)
+            with _madurador_pendiente_lock:
+                with open(MADURADOR_API_PENDIENTE, "w", encoding="utf-8") as fh:
+                    for linea in pendientes:
+                        fh.write(linea + "\n")
+        except Exception as e:
+            print(f"⚠️ Error en reintento madurador: {e}")
+
+
+def _madurador_handle_client(conn, addr):
+    client_ip, client_port = addr
+    print(f"✅ Madurador conectado: {client_ip}:{client_port}")
+    buffer = ""
+    try:
+        conn.settimeout(IDLE_TIMEOUT)
+        while True:
+            try:
+                data = conn.recv(4096)
+            except socket.timeout:
+                print(f"⏱️ Madurador sin actividad {client_ip}:{client_port}, cerrando.")
+                break
+            except OSError as e:
+                print(f"❌ Madurador recv {client_ip}:{client_port}: {e}")
+                break
+            if not data:
+                print(f"🔌 Madurador desconectado: {client_ip}:{client_port}")
+                break
+            chunk = data.decode("utf-8", errors="replace")
+            timestamp = ahora()
+            _madurador_guardar_archivo(chunk, timestamp, client_ip)
+            buffer += chunk
+            while True:
+                mensaje_json, fin = _extraer_json_del_buffer(buffer)
+                if mensaje_json is None:
+                    if len(buffer) > 65536:
+                        buffer = buffer[-8192:]
+                    break
+                try:
+                    _madurador_procesar_json(mensaje_json, conn, client_ip)
+                except Exception as e:
+                    print(f"❌ Madurador procesando JSON: {e}")
+                    _madurador_guardar_pendiente(mensaje_json)
+                    _madurador_publicar(client_ip, "api1", f"error: {e}")
+                buffer = buffer[fin:]
+    except Exception as e:
+        print(f"❌ Madurador error {client_ip}:{client_port}: {e}")
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+        print(f"📤 Madurador cerrado ({client_ip}:{client_port})")
+
+
+def _registrar_listener(clave, sock):
+    with _listeners_lock:
+        item = _listeners[clave]
+        viejo = item.get("sock")
+        item["sock"] = sock
+        item["gen"] = int(item.get("gen") or 0) + 1
+        item["desde"] = ahora().isoformat(timespec="seconds")
+    if viejo is not None and viejo is not sock:
+        try:
+            viejo.close()
+        except OSError:
+            pass
+
+
+def _limpiar_listener(clave, sock):
+    with _listeners_lock:
+        item = _listeners[clave]
+        if item.get("sock") is sock:
+            item["sock"] = None
+
+
+def _cerrar_listener(clave, motivo=""):
+    with _listeners_lock:
+        sock = _listeners[clave].get("sock")
+        _listeners[clave]["sock"] = None
+    if sock is None:
+        return False
+    try:
+        sock.close()
+    except OSError:
+        pass
+    if motivo:
+        print(f"🔄 Listener {clave} cerrado ({motivo})")
+    return True
+
+
+def _listener_vivo(sock):
+    if sock is None:
+        return False
+    try:
+        return sock.fileno() >= 0
+    except OSError:
+        return False
+
+
+def estado_tcp():
+    """Estado de los listeners para /salud y el vigilante. Sin equipos el puerto sigue ok."""
+    with _listeners_lock:
+        items = {k: dict(v) for k, v in _listeners.items()}
+    salida = {}
+    for clave, meta in items.items():
+        salida[clave] = {
+            "puerto": meta.get("puerto"),
+            "ok": _listener_vivo(meta.get("sock")),
+            "gen": meta.get("gen") or 0,
+            "desde": meta.get("desde"),
+        }
+    return salida
+
+
+def _vigilante_tcp():
+    """Si un puerto TCP deja de aceptar, reinicia ese listener. Una vez al día los rota."""
+    ultima_rotacion = None
+    time.sleep(5)
+    while True:
+        try:
+            estado = estado_tcp()
+            for clave, meta in estado.items():
+                if not meta.get("ok"):
+                    _cerrar_listener(clave, f"puerto {meta.get('puerto')} no acepta conexiones")
+            if 0 <= REINICIO_TCP_HORA <= 23:
+                momento = ahora()
+                if momento.hour == REINICIO_TCP_HORA and ultima_rotacion != momento.date():
+                    print(f"🔄 Rotación diaria de listeners TCP (hora {REINICIO_TCP_HORA}:00 America/Lima)")
+                    for clave in list(_listeners):
+                        _cerrar_listener(clave, "rotación diaria")
+                    ultima_rotacion = momento.date()
+        except Exception as e:
+            print(f"⚠️ Vigilante TCP: {e}")
+        time.sleep(max(15, VIGILANTE_TCP_SEG))
+
+
+def _madurador_crear_socket():
+    while True:
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((HOST, MADURADOR_PORT))
+            sock.listen(BACKLOG)
+            return sock
+        except OSError as e:
+            print(f"❌ No se pudo abrir madurador {MADURADOR_PORT}: {e} — reintento en {REINICIO_SERVIDOR_SEG}s")
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            time.sleep(REINICIO_SERVIDOR_SEG)
+
+
+def _servir_madurador():
+    while True:
+        server_socket = None
+        try:
+            server_socket = _madurador_crear_socket()
+            _registrar_listener("madurador", server_socket)
+            print(f"📦 Madurador escuchando en {HOST}:{MADURADOR_PORT} (disponible sin equipos conectados)")
+            while True:
+                try:
+                    conn, addr = server_socket.accept()
+                    threading.Thread(
+                        target=_madurador_handle_client,
+                        args=(conn, addr),
+                        daemon=True,
+                    ).start()
+                except OSError as e:
+                    print(f"❌ Madurador accept: {e}")
+                    time.sleep(1)
+                    break
+        except Exception as e:
+            print(f"💥 Madurador detenido: {e}")
+        finally:
+            _limpiar_listener("madurador", server_socket)
+            if server_socket is not None:
+                try:
+                    server_socket.close()
+                except OSError:
+                    pass
+        print(f"🔄 Reiniciando madurador en {REINICIO_SERVIDOR_SEG}s...")
+        time.sleep(REINICIO_SERVIDOR_SEG)
+
+
+def snapshot_madurador(desde=0):
+    with _madurador_lock:
+        if desde <= 0:
+            lineas = list(_madurador_lineas)[-200:]
+        else:
+            lineas = [x for x in _madurador_lineas if x["n"] > desde]
+        siguiente = _madurador_seq
+        ultimo = dict(_madurador_ultimo) if _madurador_ultimo else None
+    return {
+        "ok": True,
+        "siguiente": siguiente,
+        "lineas": lineas,
+        "tcp": MADURADOR_PORT,
+        "enlaces": _madurador_cargar_enlaces(),
+        "ultimo": ultimo,
+        "hora": ahora().strftime("%d/%m/%Y %H:%M:%S"),
+        "zona_horaria": "America/Lima",
+    }
 
 
 def _extraer_json_del_buffer(buffer):
@@ -1088,7 +1485,7 @@ _PREFIJOS_API = (
     "/serial", "/lecturas", "/reporte", "/historial-comandos",
     "/flujo", "/comando", "/comandos", "/config", "/cola",
     "/usuarios", "/cuenta", "/archivos", "/salir", "/sesion", "/intervencion",
-    "/dispositivos", "/cerro",
+    "/dispositivos", "/cerro", "/madurador",
 )
 
 
@@ -1206,7 +1603,14 @@ class ApiHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         ruta, resto_front = _normalizar(self._ruta())
         if ruta == "/salud":
-            self._json(200, {"ok": True})
+            tcp = estado_tcp()
+            ok = all(v.get("ok") for v in tcp.values()) if tcp else True
+            self._json(200 if ok else 503, {
+                "ok": ok,
+                "tcp": {k: {"puerto": v["puerto"], "ok": v["ok"]} for k, v in tcp.items()},
+                "hora": ahora().strftime("%d/%m/%Y %H:%M:%S"),
+                "zona_horaria": "America/Lima",
+            })
             return
         if resto_front and resto_front.startswith("/marca/"):
             self._estatico(resto_front)
@@ -1234,7 +1638,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 "rol": _rol_de(self),
             })
             return
-        if not _es_admin(self) and ruta in ("/historial-comandos", "/archivos", "/usuarios", "/comandos", "/config", "/dispositivos", "/cerro", "/flujo"):
+        if not _es_admin(self) and ruta in ("/historial-comandos", "/archivos", "/usuarios", "/comandos", "/config", "/dispositivos", "/cerro", "/flujo", "/madurador"):
             self._json(403, {"ok": False, "detalle": "esta cuenta solo puede ver el panel"})
             return
         if ruta == "/":
@@ -1267,6 +1671,13 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._json(200, panel.lecturas(desde, hasta, ip, completo, _rol_de(self)))
             except PanelError as e:
                 self._json(e.status, {"ok": False, "detalle": e.detalle})
+        elif ruta == "/madurador":
+            consulta = parse_qs(urlparse(self.path).query)
+            try:
+                desde = int((consulta.get("desde") or ["0"])[0])
+            except ValueError:
+                desde = 0
+            self._json(200, snapshot_madurador(desde))
         elif ruta == "/serial":
             consulta = parse_qs(urlparse(self.path).query)
             try:
@@ -1511,6 +1922,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             elif ruta == "/intervencion/quitar":
                 data = self._cuerpo_json()
                 self._json(200, {"ok": True, **panel.quitar_intervencion(data.get("id"))})
+            elif ruta == "/madurador/enlaces":
+                self._json(200, {"ok": True, **guardar_madurador_enlaces(self._cuerpo_json())})
             else:
                 self._json(404, {"ok": False, "detalle": "ruta no encontrada"})
         except ErrorComando as e:
@@ -1579,19 +1992,29 @@ def _incorporar_guardado(nombre, reemplazar):
 def run_forever():
     os.makedirs(BASE_DIR, exist_ok=True)
     os.makedirs(DIR_LOGS, exist_ok=True)
+    _madurador_cargar_enlaces()
     _reset_http_session()
     threading.Thread(target=_reintentar_api_pendientes, daemon=True).start()
+    threading.Thread(target=_madurador_reintentar_pendientes, daemon=True).start()
     threading.Thread(target=_servir_api, daemon=True).start()
+    threading.Thread(target=_servir_madurador, daemon=True).start()
+    threading.Thread(target=_vigilante_tcp, daemon=True, name="vigilante-tcp").start()
 
     while True:
         server_socket = None
         try:
             server_socket = _crear_server_socket()
-            print(f"🚀 Servidor escuchando en {HOST}:{PORT} (máx. {MAX_POR_IP} conexiones/IP, idle {IDLE_TIMEOUT}s)")
+            _registrar_listener("cerro", server_socket)
+            print(
+                f"🚀 Servidor escuchando en {HOST}:{PORT} "
+                f"(máx. {MAX_POR_IP} conexiones/IP, idle cliente {IDLE_TIMEOUT}s; "
+                f"el puerto sigue disponible sin equipos)"
+            )
             _servir(server_socket)
         except Exception as e:
             print(f"💥 Servidor detenido: {e}")
         finally:
+            _limpiar_listener("cerro", server_socket)
             if server_socket is not None:
                 try:
                     server_socket.close()

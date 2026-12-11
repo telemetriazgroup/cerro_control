@@ -3,6 +3,7 @@ services:
     build: .
     container_name: cerro-control
     ports:
+      - "9980:9980"
       - "9985:9985"
       - "9986:9986"
     environment:
@@ -10,6 +11,8 @@ services:
       CERRO_DIR: /app/datos
       CERRO_TCP_PORT: "9985"
       CERRO_API_PORT: "9986"
+      CERRO_MADURADOR_PORT: "9980"
+      CERRO_REINICIO_TCP_HORA: "3"
       CERRO_API_URL: http://161.132.53.51:9050/TermoKing/
       CERRO_API_URL2: http://161.132.206.104:9050/Datos/
     volumes:

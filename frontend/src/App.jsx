@@ -6,6 +6,7 @@ import Serial from "./Serial.jsx";
 import Comandos from "./Comandos.jsx";
 import Usuarios, { Perfil } from "./Usuarios.jsx";
 import Flujo from "./Flujo.jsx";
+import Madurador from "./Madurador.jsx";
 
 const BASE = [
   ["vivo", "En vivo"],
@@ -13,6 +14,7 @@ const BASE = [
 ];
 const EXTRA = [
   ["serial", "Serial"],
+  ["madurador", "Madurador"],
   ["cmd", "Comandos"],
   ["usuarios", "Usuarios"],
   ["flujo", "Flujo de control"],
@@ -22,6 +24,7 @@ const TITULOS = {
   vivo: "Estatus",
   hist: "Histórico",
   serial: "Serial",
+  madurador: "Madurador",
   cmd: "Comandos",
   usuarios: "Usuarios",
   flujo: "Flujo de control",
@@ -138,6 +141,7 @@ export default function App() {
           {!perfil && actual === "vivo" && <Live panel={panel} admin={admin} onAviso={onAviso} onHistorico={() => ir("hist")} />}
           {!perfil && actual === "hist" && <History hoy={snap?.hoy} admin={admin} onAviso={onAviso} />}
           {!perfil && admin && actual === "serial" && <Serial lineas={snap?.lineas} enlaces={snap?.enlaces} comandos={snap?.config?.comandos} panel={panel} onAviso={onAviso} />}
+          {!perfil && admin && actual === "madurador" && <Madurador onAviso={onAviso} />}
           {!perfil && admin && actual === "cmd" && <Comandos comandos={snap?.config?.comandos} cola={snap?.cola} hoy={snap?.hoy} onAviso={onAviso} />}
           {!perfil && admin && actual === "usuarios" && <Usuarios onAviso={onAviso} />}
           {!perfil && admin && actual === "flujo" && <Flujo onAviso={onAviso} />}
@@ -172,6 +176,9 @@ function Icono({ nombre }) {
   }
   if (nombre === "serial") {
     return <svg {...comun}><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></svg>;
+  }
+  if (nombre === "madurador") {
+    return <svg {...comun}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 9h10" /><path d="M7 12h7" /><path d="M7 15h5" /></svg>;
   }
   if (nombre === "cmd") {
     return <svg {...comun}><path d="M8 8l-4 4 4 4" /><path d="M13 16h7" /></svg>;
