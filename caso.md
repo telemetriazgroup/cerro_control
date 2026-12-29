@@ -125,3 +125,5 @@ Arranque, desde esta carpeta:
 ```bash
 python3 tcp_cerro_new.py
 ```
+
+

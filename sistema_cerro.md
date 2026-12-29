@@ -77,6 +77,7 @@ CERRO_DIR/
   lecturas/YYYY-MM-DD.jsonl     un registro por STARCOOL_CONSULTA
   lecturas_ripener/YYYY-MM-DD.jsonl  un registro por bloque RIPENER completo (18 campos)
   historial_cmd/YYYY-MM-DD.jsonl  comandos que no son el ciclo fijo
+  comportamientos.json          grupos de comandos etiquetados por efecto en los gases
 ```
 
 Los txt de incorporación (`cerro_DD_MM_YYYY.txt` o con `_extra`) viven en `CERRO_LOGS`, no dentro de `lecturas/`.
@@ -144,6 +145,10 @@ La espera de un par o de un paso se cuenta desde que la trama anterior salió po
 
 Comandos de starcool, inyector y válvulas que no forman el ciclo fijo (QUEST, SALIDAS, PLATAFORMA, ESTADO? y el bitmap). `origen` es `serial` o `interfaz`. La línea de respuesta se agrega después, con `respuesta` y `respuesta_en`.
 
+### `comportamientos.json`
+
+Fichas del análisis por tiempo. Cada una guarda el nombre del efecto (por ejemplo bajar el CO₂ y subir el O₂), los ids y las tramas elegidas, el hueco usado y quién la guardó.
+
 ### `usuarios.json`
 
 Lista de cuentas. La clave no se guarda en claro: PBKDF2-SHA256, 120000 iteraciones, sal por usuario. Roles exactos: `administrador` y `monitoreo`. En pantalla se leen Superadmin y Monitor. Si el archivo no existe, se crea `zgroup` como administrador. No se puede borrar ni degradar al último administrador.
@@ -175,6 +180,8 @@ El navegador las pide bajo `/cerroprieto/` para que el proxy inverso las reenví
 | GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango de atmósfera |
 | GET `/reporte-ripener?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango Ripener |
 | GET `/historial-comandos` | Solo superadmin |
+| GET `/analisis-comandos?desde=&hasta=&hueco=` | Solo superadmin. Agrupa comandos cuyo hueco no pasa `hueco` minutos (fábrica 60) y adjunta la evolución de CO₂ y O₂ |
+| GET y POST `/comportamientos`, POST `/comportamientos/quitar` | Solo superadmin. Guarda o quita un comportamiento armado con todos o algunos comandos de un grupo |
 | GET y POST `/flujo`, `/flujo/par`, `/flujo/secuencia`, `/flujo/regla`, `/flujo/proceso` y sus acciones | Flujo de control. El proceso de corrección espera dos lecturas y después cada comando hasta que el anterior salió. |
 | POST `/intervencion` y `/intervencion/quitar` | Ajuste que solo ve el monitor, en una hora, una zona y un gas. El administrador sigue viendo el dato principal y la diferencia. |
 | POST `/comando`, POST `/cola/cancelar`, POST `/comandos`, POST `/config` | Cola, catálogo y objetivos |

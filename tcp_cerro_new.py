@@ -1483,7 +1483,7 @@ def _resto_front(ruta):
 # además de en la raíz del puerto 9986.
 _PREFIJOS_API = (
     "/serial", "/lecturas", "/lecturas-ripener", "/reporte", "/reporte-ripener",
-    "/historial-comandos",
+    "/historial-comandos", "/analisis-comandos", "/comportamientos",
     "/flujo", "/comando", "/comandos", "/config", "/cola",
     "/usuarios", "/cuenta", "/archivos", "/salir", "/sesion", "/intervencion",
     "/dispositivos", "/cerro", "/madurador",
@@ -1639,7 +1639,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 "rol": _rol_de(self),
             })
             return
-        if not _es_admin(self) and ruta in ("/historial-comandos", "/archivos", "/usuarios", "/comandos", "/config", "/dispositivos", "/cerro", "/flujo", "/madurador"):
+        if not _es_admin(self) and ruta in ("/historial-comandos", "/analisis-comandos", "/comportamientos", "/archivos", "/usuarios", "/comandos", "/config", "/dispositivos", "/cerro", "/flujo", "/madurador"):
             self._json(403, {"ok": False, "detalle": "esta cuenta solo puede ver el panel"})
             return
         if ruta == "/":
@@ -1720,6 +1720,21 @@ class ApiHandler(BaseHTTPRequestHandler):
                 config.pop("comandos", None)
                 data["config"] = config
             self._json(200, data)
+        elif ruta == "/analisis-comandos":
+            consulta = parse_qs(urlparse(self.path).query)
+            hoy = ahora().date().isoformat()
+            desde = (consulta.get("desde") or [hoy])[0]
+            hasta = (consulta.get("hasta") or [hoy])[0]
+            hueco = (consulta.get("hueco") or ["60"])[0]
+            ip = (consulta.get("ip") or [None])[0]
+            if ip:
+                ip = ip.strip() or None
+            try:
+                self._json(200, panel.analisis_comandos(desde, hasta, hueco, ip))
+            except PanelError as e:
+                self._json(e.status, {"ok": False, "detalle": e.detalle})
+        elif ruta == "/comportamientos":
+            self._json(200, {"ok": True, "comportamientos": panel.comportamientos_pub()})
         elif ruta == "/historial-comandos":
             consulta = parse_qs(urlparse(self.path).query)
             hoy = ahora().date().isoformat()
@@ -1951,6 +1966,12 @@ class ApiHandler(BaseHTTPRequestHandler):
             elif ruta == "/flujo/proceso/quitar":
                 data = self._cuerpo_json()
                 self._json(200, {"ok": True, **panel.quitar_proceso(data.get("id"))})
+            elif ruta == "/comportamientos":
+                datos = _sesion(self) or {}
+                self._json(200, {"ok": True, **panel.guardar_comportamiento(self._cuerpo_json(), datos.get("usuario"))})
+            elif ruta == "/comportamientos/quitar":
+                data = self._cuerpo_json()
+                self._json(200, {"ok": True, **panel.quitar_comportamiento(data.get("id"))})
             elif ruta == "/intervencion":
                 datos = _sesion(self) or {}
                 self._json(200, {"ok": True, **panel.guardar_intervencion(self._cuerpo_json(), datos.get("usuario"))})

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { jget, jpost, ruta } from "./api.js";
+import AnalisisComandos from "./AnalisisComandos.jsx";
 
 const VACIO = { titulo: "", grupo: "General", trama: "", descripcion: "" };
 
@@ -13,6 +14,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
   const [hist, setHist] = useState([]);
   const [total, setTotal] = useState(0);
   const [cargando, setCargando] = useState(false);
+  const [vista, setVista] = useState("catalogo");
 
   useEffect(() => {
     const firma = JSON.stringify(comandos || []);
@@ -67,6 +69,12 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
 
   return (
     <>
+      <div className="pestanas-cmd">
+        <button type="button" className={vista === "catalogo" ? "activa" : ""} onClick={() => setVista("catalogo")}>Catálogo e historial</button>
+        <button type="button" className={vista === "analisis" ? "activa" : ""} onClick={() => setVista("analisis")}>Análisis por tiempo</button>
+      </div>
+      {vista === "analisis" && <AnalisisComandos hoy={hoy} onAviso={onAviso} />}
+      {vista === "catalogo" && <>
       <section className="bloque catalogo">
         <h2>Catálogo</h2>
         <p className="leyenda">Editar cambia el título, el grupo o la trama. Archivar lo saca del serial y lo deja guardado aquí.</p>
@@ -170,6 +178,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
           </div>
         )}
       </section>
+      </>}
     </>
   );
 }

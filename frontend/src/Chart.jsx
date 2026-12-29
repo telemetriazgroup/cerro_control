@@ -73,7 +73,21 @@ function fechaCorta(t) {
   return (t || "").replace("T", " ").slice(0, 16);
 }
 
-export default function Chart({ puntos, series, modo, titulo, archivo, alto = 360 }) {
+function indiceCerca(puntos, marca) {
+  const objetivo = Date.parse(marca);
+  if (!puntos.length || Number.isNaN(objetivo)) return 0;
+  let mejor = 0;
+  let dist = Infinity;
+  puntos.forEach((p, i) => {
+    const t = Date.parse(p.t);
+    if (Number.isNaN(t)) return;
+    const d = Math.abs(t - objetivo);
+    if (d < dist) { dist = d; mejor = i; }
+  });
+  return mejor;
+}
+
+export default function Chart({ puntos, series, modo, titulo, archivo, alto = 360, marcas = [] }) {
   const ref = useRef(null);
   const caja = useRef(null);
   const ventana = useRef([0, 0]);
@@ -217,13 +231,30 @@ export default function Chart({ puntos, series, modo, titulo, archivo, alto = 36
         }
       }
       ctx.setLineDash([]);
+      (marcas || []).forEach((marca, idx) => {
+        if (!dibujo.length || !marca?.t) return;
+        const i = indiceCerca(dibujo, marca.t);
+        const x = xDe(i);
+        ctx.strokeStyle = marca.color || "#94a3b8";
+        ctx.lineWidth = marca.fuerte ? 1.8 : 1.2;
+        ctx.setLineDash(marca.fuerte ? [] : [4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, m.t);
+        ctx.lineTo(x, m.t + h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = marca.color || "#475467";
+        ctx.font = "10px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(String(marca.label || idx + 1), x, m.t - 6);
+      });
       canvas._geom = { m, w, h, xDe, puntos: dibujo };
     };
     dibujar();
     const obs = new ResizeObserver(dibujar);
     obs.observe(padre);
     return () => obs.disconnect();
-  }, [puntos, series, modo, win, etiquetas, alto]);
+  }, [puntos, series, modo, win, etiquetas, alto, marcas]);
 
   useEffect(() => {
     const canvas = ref.current;

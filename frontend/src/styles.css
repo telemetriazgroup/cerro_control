@@ -205,6 +205,7 @@ input, select {
 .quien { position: relative; }
 .quien > button.secundario { display: flex; align-items: center; gap: 8px; }
 .series { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.series.gases-analisis { flex-direction: row; flex-wrap: wrap; gap: 10px 16px; }
 .series label { display: flex; align-items: center; gap: 8px; color: var(--texto); }
 .muestra { width: 10px; height: 10px; border-radius: 2px; }
 .historia { display: grid; grid-template-columns: 1fr 220px; gap: 16px; align-items: start; }
@@ -248,6 +249,28 @@ th { color: var(--suave); font-weight: 600; font-size: 12px; position: sticky; t
 .mini-estado.vacio { background: #f8fafc; border-color: var(--linea); color: var(--suave); }
 .mini-estado .eti { font-size: 10px; font-weight: 600; white-space: nowrap; }
 .mini-estado .valor { font-size: 12px; font-weight: 700; white-space: nowrap; }
+
+.pestanas-cmd { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.pestanas-cmd button {
+  background: #fff; border: 1px solid var(--linea); border-radius: 10px; padding: 8px 12px;
+}
+.pestanas-cmd button.activa { background: var(--negro); color: #fff; border-color: var(--negro); }
+.grupo-cmd {
+  display: grid; gap: 4px; width: 100%; text-align: left;
+  border: 1px solid var(--linea); border-radius: 12px; padding: 12px 14px; background: #fff;
+}
+.grupo-cmd.activo { border-color: #111; background: #f8fafc; }
+.grupo-cmd span { color: var(--suave); font-size: 13px; }
+.linea-tiempo { display: grid; gap: 8px; }
+.paso-tiempo {
+  display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start;
+  border: 1px solid var(--linea); border-radius: 12px; padding: 10px 12px; background: #fff;
+}
+.paso-tiempo.on { border-color: #86efac; background: #f4fdf7; }
+.paso-tiempo div { display: grid; gap: 3px; }
+.paso-tiempo span { color: var(--suave); font-size: 13px; }
+.fila.comportamiento { justify-content: space-between; align-items: flex-start; }
+.fila.comportamiento > div { display: grid; gap: 4px; min-width: 0; }
 
 @media (max-width: 1100px) {
   .estatus, .rejilla { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -6,3 +6,70 @@
 
 
 INYECTOR:&RELE3OFF  //apagado de zona 2
+
+// tenemos esta logica en RIPENER
+
+[00:00:08] RIPENER:
+[00:00:08] 0,20.0,27.1,27.6,27.2,26.4
+[00:00:08] ,27.5,0.0,0.0,0.0,63
+[00:00:08] ,0,0.0,20.7,90.0,38.5,0,0.4
+
+[00:00:10] RIPENER:ETILENO
+[00:00:10] RIPENER_ETILENO:0.2
+
+//Analisis de RIPENER :
+
+RIPENER:
+
+0,20.0,27.1,27.6,27.2,26.4,27.5,0.0,0.0,0.0,63,0,0.0,20.7,90.0,38.5,0,0.4
+
+para la grafica y los datos de madurador tener en cuenta que el formato que llega es : 
+
+    mad_1   : power , puede ser 0,1   0 apagado y 1 encendido
+    mad_2   : SetPoint de temperatura
+    mad_3   : Sensor de Suministro 
+    mad_4   : Sensor de Retorno  
+    mad_5   : Sensor de Evaporador 
+    mad_6   : Sensor de Condensador 
+    mad_7   : Sensor USDA 1
+    mad_8   : Sensor USDA 2
+    mad_9   : Sensor USDA 3
+    mad_10  : Sensor USDA 4
+    mad_11  : Nivel de humedad
+    mad_12   : Nivel de Ventilacion 
+    mad_13   : Nivel de co2
+    mad_14   : Nivel de o2
+    mad_15   : Set de Humedad
+    mad_16   : Set de CO2
+    mad_17   : SetPOint de etileno 
+    mad_18   : nivel etileno 
+
+//equivalencia 
+
+0,          power datos validos solo 0 y 1 
+20.0,       SetPoint en Cº  datos validos  de -40 a 40
+27.1,       Sensor Suministro en Cº datos validos  de -50 a 50
+27.6,       Sensor Retorno en Cº  datos validos  de -50 a 50
+27.2,       Sensor Evaporador en Cº datos validos  de -50 a 50
+26.4,       Sensor Condensador en Cº datos validos  de -50 a 50
+27.5,       Sensor USDA 1 en Cº datos validos  de -22 a 50
+0.0,        Sensor USDA 2 en Cº datos validos  de -22 a 50
+0.0,        Sensor USDA 3 en Cº datos validos  de -22 a 50
+0.0,        Sensor USDA 4 en Cº datos validos  de -22 a 50
+63,         Nivel de humedad en % datos validos  de 0 a 99
+0,          Ventilacion en CFM datos validos  de 0 a 225
+0.0,        Nivel co2 en % datos validos  de 0 a 25
+20.7,       Nivel o2  en % datos validos  de 0 a 25
+90.0,       Set de Humedaden en % datos validos  de 0 a 99
+38.5,       Set de CO2 en % datos validos  de 0 a 25
+0,          set de Etileno en ppm datos validos  de 0 a 350
+0.4         nivel de etileno en ppm datos validos  de 0 a 350
+
+
+segun lo descrito se require hacer un apartado en la pestaña "en vivo" y poner el sector "Equipo Ripener" y los datos principales 
+que se muestra son SETPOINT , RETORNO , SET HUMEDAD , NIVEL DE HUMEDAD , NIvelCO2 Y NIVEL DE Etileno y los demas datos con desplegable 
+de ver mas .
+
+y lo mismo para el historico , el historico actual es de la atmosfera controlada , y debemos tenermos otra pestaña para el historico 
+del RIPENER , donde se vera la informacion que tambien se comparte al usuario de monitoreo . el serial "Madurador" que se implemento
+ solo lo debe ver el superusuario . los datos de ese equipo ripener se veen en la pestaña serial nomas .

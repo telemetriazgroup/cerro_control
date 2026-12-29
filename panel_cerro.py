@@ -319,6 +319,98 @@ def _cmd_pub(item):
     }
 
 
+ANTELACION_GAS = datetime.timedelta(minutes=15)
+
+
+def _hueco_minutos(valor):
+    if valor in (None, ""):
+        n = 60
+    else:
+        try:
+            n = int(float(str(valor).strip().replace(",", ".")))
+        except (TypeError, ValueError):
+            raise PanelError(400, "el hueco máximo se indica en minutos")
+    if n < 1 or n > 1440:
+        raise PanelError(400, "el hueco máximo va de 1 a 1440 minutos")
+    return n
+
+
+def _gases_de_punto(punto):
+    if not punto:
+        return {"co2": [None, None, None], "o2": [None, None, None]}
+    co2 = list(punto.get("co2") or [])
+    o2 = list(punto.get("o2") or [])
+    while len(co2) < 3:
+        co2.append(None)
+    while len(o2) < 3:
+        o2.append(None)
+    return {"co2": co2[:3], "o2": o2[:3]}
+
+
+def _delta_gases(inicio, fin):
+    salida = {"co2": [], "o2": []}
+    for gas in ("co2", "o2"):
+        a = (inicio or {}).get(gas) or [None, None, None]
+        b = (fin or {}).get(gas) or [None, None, None]
+        fila = []
+        for i in range(3):
+            if i >= len(a) or i >= len(b) or a[i] is None or b[i] is None:
+                fila.append(None)
+            else:
+                fila.append(round(float(b[i]) - float(a[i]), 2))
+        salida[gas] = fila
+    return salida
+
+
+def _punto_hasta(puntos, marca):
+    if not puntos:
+        return None
+    if marca is None:
+        return puntos[-1]
+    elegido = None
+    for punto in puntos:
+        t = _parse_iso(punto.get("t"))
+        if t is None:
+            continue
+        if t <= marca:
+            elegido = punto
+        else:
+            break
+    return elegido or puntos[0]
+
+
+def _puntos_entre(puntos, inicio, fin):
+    salida = []
+    for punto in puntos or []:
+        t = _parse_iso(punto.get("t"))
+        if t is None:
+            continue
+        if inicio and t < inicio:
+            continue
+        if fin and t > fin:
+            continue
+        salida.append(punto)
+    return salida
+
+
+def _agrupar_por_hueco(filas, hueco_s):
+    grupos = []
+    actual = []
+    previo = None
+    for item in filas:
+        marca = _parse_iso(item.get("t"))
+        if actual and previo is not None and marca is not None:
+            if (marca - previo).total_seconds() > hueco_s:
+                grupos.append(actual)
+                actual = []
+        actual.append(item)
+        if marca is not None:
+            previo = marca
+    if actual:
+        grupos.append(actual)
+    return grupos
+
+
 class PanelError(Exception):
     def __init__(self, status, detalle):
         super().__init__(detalle)
@@ -685,6 +777,7 @@ class Panel:
         self.ruta_vivo = os.path.join(base_dir, "estado_vivo.json")
         self.ruta_flujo = os.path.join(base_dir, "flujos.json")
         self.ruta_interv = os.path.join(base_dir, "intervenciones.json")
+        self.ruta_comp = os.path.join(base_dir, "comportamientos.json")
         self.dir_cmd = os.path.join(base_dir, "historial_cmd")
         os.makedirs(self.dir_lecturas, exist_ok=True)
         os.makedirs(self.dir_lecturas_ripener, exist_ok=True)
@@ -704,6 +797,7 @@ class Panel:
         self._cargar_vivo()
         self.flujo = self._cargar_flujo()
         self.interv = self._cargar_interv()
+        self.comp = self._cargar_comp()
         self._restaurar_comandos()
 
     def linea(self, ip, texto, cuando=None):
@@ -1167,6 +1261,253 @@ class Panel:
             cuerpo = _pdf_comandos(filas, data.get("desde"), data.get("hasta"))
             tipo = "application/pdf"
         return cuerpo, tipo, nombre
+
+    def _titulos_catalogo(self):
+        mapa = {}
+        for cmd in self.config.get("comandos") or []:
+            trama = str(cmd.get("trama") or "").strip()
+            if trama and trama not in mapa:
+                mapa[trama] = cmd.get("titulo") or ""
+        return mapa
+
+    def _comandos_rango(self, inicio, fin, ip=None):
+        filas = self._leer_comandos(inicio.date(), (fin - datetime.timedelta(seconds=1)).date())
+        filas = [x for x in filas if not _es_ciclo(x.get("trama")) and _dentro(x.get("t"), inicio, fin)]
+        if ip:
+            filas = [x for x in filas if x.get("ip") == ip]
+        filas.sort(key=lambda x: (x.get("t") or "", x.get("id") or ""))
+        return filas
+
+    def _serie_gas(self, inicio, fin, ip=None):
+        """Puntos de CO₂ y O₂ en [inicio, fin). Conserva el último valor válido ante un reinicio."""
+        if fin <= inicio:
+            return []
+        ultimo = [None] * 6
+        tend = [None] * 6
+        puntos = []
+        total = 0
+        paso = 1
+        dia = inicio.date()
+        ultimo_dia = (fin - datetime.timedelta(seconds=1)).date()
+        while dia <= ultimo_dia:
+            ruta = os.path.join(self.dir_lecturas, dia.isoformat() + ".jsonl")
+            dia += datetime.timedelta(days=1)
+            if not os.path.exists(ruta):
+                continue
+            try:
+                fh = open(ruta, encoding="utf-8")
+            except OSError:
+                continue
+            with fh:
+                for linea in fh:
+                    rec = _linea_lectura(linea)
+                    if rec is None or not _dentro(rec.get("t"), inicio, fin):
+                        continue
+                    origen_ip = rec.get("ip")
+                    if ip and origen_ip not in (ip, "archivo", "api"):
+                        continue
+                    vals = rec.get("v") or []
+                    celdas = []
+                    for i in range(6):
+                        crudo = vals[i] if i < len(vals) else None
+                        celda, ultimo[i], tend[i] = paso_gas(ultimo[i], tend[i], crudo)
+                        celdas.append(celda)
+                    total += 1
+                    if (total - 1) % paso == 0:
+                        puntos.append({
+                            "t": rec["t"],
+                            "co2": [_num(celdas[i]["valor"]) for i in range(3)],
+                            "o2": [_num(celdas[i]["valor"]) for i in range(3, 6)],
+                        })
+                    if len(puntos) > 2000:
+                        del puntos[1::2]
+                        paso *= 2
+        return puntos
+
+    def _grupo_pub(self, ident, filas, titulos, puntos, ventana_desde, ventana_hasta):
+        comandos = []
+        previo = None
+        for i, item in enumerate(filas):
+            pub = _cmd_pub(item)
+            marca = _parse_iso(item.get("t"))
+            hueco = None if previo is None or marca is None else round((marca - previo).total_seconds(), 3)
+            siguiente = _parse_iso(filas[i + 1].get("t")) if i + 1 < len(filas) else ventana_hasta
+            al_cmd = _gases_de_punto(_punto_hasta(puntos, marca))
+            despues = _gases_de_punto(_punto_hasta(puntos, siguiente))
+            pub.update({
+                "n": i + 1,
+                "titulo": titulos.get(item.get("trama") or "") or "",
+                "hueco_s": hueco,
+                "gases": al_cmd,
+                "gases_despues": despues,
+                "delta": _delta_gases(al_cmd, despues),
+                "hasta": siguiente.isoformat(timespec="seconds") if siguiente else None,
+                "hasta_fecha": fmt_fecha(siguiente),
+            })
+            comandos.append(pub)
+            if marca is not None:
+                previo = marca
+        inicio_gas = _gases_de_punto(puntos[0] if puntos else None)
+        fin_gas = _gases_de_punto(puntos[-1] if puntos else None)
+        t0 = _parse_iso(filas[0].get("t"))
+        t1 = _parse_iso(filas[-1].get("t"))
+        return {
+            "id": ident,
+            "desde": t0.isoformat(timespec="seconds") if t0 else None,
+            "hasta": t1.isoformat(timespec="seconds") if t1 else None,
+            "desde_fecha": fmt_fecha(t0),
+            "hasta_fecha": fmt_fecha(t1),
+            "ventana_desde": ventana_desde.isoformat(timespec="seconds"),
+            "ventana_hasta": ventana_hasta.isoformat(timespec="seconds"),
+            "ventana_desde_fecha": fmt_fecha(ventana_desde),
+            "ventana_hasta_fecha": fmt_fecha(ventana_hasta),
+            "n": len(comandos),
+            "comandos": comandos,
+            "puntos": puntos,
+            "inicio_gas": inicio_gas,
+            "fin_gas": fin_gas,
+            "delta": _delta_gases(inicio_gas, fin_gas),
+        }
+
+    def analisis_comandos(self, desde_s, hasta_s, hueco=None, ip=None):
+        inicio, fin, aviso = _rango_busqueda(desde_s, hasta_s)
+        hueco_min = _hueco_minutos(hueco)
+        hueco_s = hueco_min * 60
+        if inicio < CORTE_LOCAL:
+            nota = "El análisis de gases usa las lecturas locales del serial."
+            aviso = nota if not aviso else f"{aviso} {nota}"
+        with self._lock:
+            filas = self._comandos_rango(inicio, fin, ip)
+            titulos = self._titulos_catalogo()
+            comportamientos = self._comp_pub_locked()
+        grupos_raw = _agrupar_por_hueco(filas, hueco_s)
+        ventanas = []
+        for i, grupo in enumerate(grupos_raw):
+            t0 = _parse_iso(grupo[0].get("t")) or inicio
+            t1 = _parse_iso(grupo[-1].get("t")) or t0
+            v0 = t0 - ANTELACION_GAS
+            v1 = t1 + datetime.timedelta(seconds=hueco_s)
+            if i > 0:
+                prev_fin = _parse_iso(grupos_raw[i - 1][-1].get("t"))
+                if prev_fin is not None and v0 < prev_fin:
+                    v0 = prev_fin
+            if i + 1 < len(grupos_raw):
+                sig = _parse_iso(grupos_raw[i + 1][0].get("t"))
+                if sig is not None and v1 > sig:
+                    v1 = sig
+            if v1 <= v0:
+                v1 = v0 + datetime.timedelta(seconds=1)
+            ventanas.append((v0, v1))
+        puntos_all = []
+        if ventanas:
+            puntos_all = self._serie_gas(ventanas[0][0], ventanas[-1][1] + datetime.timedelta(seconds=1), ip)
+        grupos = []
+        for i, grupo in enumerate(grupos_raw):
+            v0, v1 = ventanas[i]
+            puntos = _puntos_entre(puntos_all, v0, v1)
+            grupos.append(self._grupo_pub(f"g{i + 1}", grupo, titulos, puntos, v0, v1))
+        return {
+            "desde": inicio.isoformat(timespec="minutes"),
+            "hasta": (fin - datetime.timedelta(seconds=1)).isoformat(timespec="seconds"),
+            "hueco": hueco_min,
+            "hueco_s": hueco_s,
+            "aviso": aviso,
+            "total": len(filas),
+            "grupos": grupos,
+            "comportamientos": comportamientos,
+        }
+
+    def _cargar_comp(self):
+        data = _leer_json(self.ruta_comp) or {}
+        data.setdefault("seq", 0)
+        data.setdefault("items", [])
+        return data
+
+    def _guardar_comp(self):
+        _atomic_json(self.ruta_comp, self.comp)
+
+    def _comp_pub_locked(self):
+        salida = []
+        for item in reversed(self.comp.get("items") or []):
+            pub = dict(item)
+            pub["creado_fecha"] = fmt_fecha(_parse_iso(item.get("creado")))
+            salida.append(pub)
+        return salida
+
+    def comportamientos_pub(self):
+        with self._lock:
+            return self._comp_pub_locked()
+
+    def guardar_comportamiento(self, data, usuario=None):
+        nombre = str((data or {}).get("nombre") or "").strip()
+        if not nombre:
+            raise PanelError(400, "el comportamiento necesita un nombre")
+        if len(nombre) > 80:
+            raise PanelError(400, "el nombre del comportamiento es demasiado largo")
+        ids = (data or {}).get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise PanelError(400, "hay que elegir al menos un comando")
+        ids = [str(x).strip() for x in ids if str(x).strip()]
+        if not ids:
+            raise PanelError(400, "hay que elegir al menos un comando")
+        if len(ids) > 200:
+            raise PanelError(400, "hay demasiados comandos en el comportamiento")
+        with self._lock:
+            hoy = ahora().date()
+            filas = self._leer_comandos(hoy - datetime.timedelta(days=62), hoy)
+            por_id = {x.get("id"): x for x in filas if x.get("id")}
+            comandos = []
+            vistos = set()
+            for ident in ids:
+                if ident in vistos:
+                    continue
+                item = por_id.get(ident)
+                if item is None or _es_ciclo(item.get("trama")):
+                    raise PanelError(404, "ese comando no está en el historial")
+                vistos.add(ident)
+                pub = _cmd_pub(item)
+                comandos.append({
+                    "id": pub["id"],
+                    "t": pub["t"],
+                    "fecha": pub["fecha"],
+                    "trama": pub["trama"],
+                    "origen": pub["origen"],
+                    "respuesta": pub["respuesta"],
+                })
+            comandos.sort(key=lambda x: (x.get("t") or "", x.get("id") or ""))
+            self.comp["seq"] = int(self.comp.get("seq") or 0) + 1
+            hueco = data.get("hueco")
+            try:
+                hueco_min = _hueco_minutos(hueco) if hueco not in (None, "") else None
+            except PanelError:
+                hueco_min = None
+            item = {
+                "id": f"c{self.comp['seq']}",
+                "nombre": nombre,
+                "ids": [c["id"] for c in comandos],
+                "comandos": comandos,
+                "desde": comandos[0]["t"],
+                "hasta": comandos[-1]["t"],
+                "hueco": hueco_min,
+                "usuario": usuario or "",
+                "creado": ahora().isoformat(timespec="seconds"),
+            }
+            self.comp.setdefault("items", []).append(item)
+            self._guardar_comp()
+            return {"comportamiento": {**item, "creado_fecha": fmt_fecha(_parse_iso(item["creado"]))}, "comportamientos": self._comp_pub_locked()}
+
+    def quitar_comportamiento(self, ident):
+        ident = str(ident or "").strip()
+        if not ident:
+            raise PanelError(400, "falta el comportamiento")
+        with self._lock:
+            items = self.comp.get("items") or []
+            queda = [x for x in items if x.get("id") != ident]
+            if len(queda) == len(items):
+                raise PanelError(404, "no está ese comportamiento")
+            self.comp["items"] = queda
+            self._guardar_comp()
+            return {"comportamientos": self._comp_pub_locked()}
 
     def lecturas(self, desde_s, hasta_s, ip=None, completo=False, rol="administrador"):
         inicio, fin, aviso = _rango_busqueda(desde_s, hasta_s)
@@ -4600,10 +4941,78 @@ def _test_union_api(tmp):
     assert "TermoKing" in (data["aviso"] or "")
 
 
+def _poner_lectura(tmp, cuando, valores, ip="10.0.0.8"):
+    ruta = os.path.join(tmp, "lecturas", cuando.date().isoformat() + ".jsonl")
+    rec = {"t": cuando.isoformat(timespec="seconds"), "ip": ip, "v": valores}
+    with open(ruta, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def _test_analisis_comandos(tmp):
+    p = Panel(tmp)
+    ip = "10.0.0.8"
+    base = ahora().replace(hour=10, minute=0, second=0, microsecond=0)
+    p.observar_serial(ip, "STARCOOL:ZONA111", "in", base)
+    p.observar_serial(ip, "STARCOOL_OK", "in", base + datetime.timedelta(seconds=1))
+    valvula = base + datetime.timedelta(minutes=40)
+    p.observar_serial(ip, "INYECTOR:VALCO211", "out", valvula)
+    p.observar_serial(ip, "INYECTOR_OK", "in", valvula + datetime.timedelta(seconds=1))
+    tarde = base + datetime.timedelta(hours=3, minutes=10)
+    p.observar_serial(ip, "STARCOOL:ZONA222", "in", tarde)
+    p.observar_serial(ip, "STARCOOL_OK", "in", tarde + datetime.timedelta(seconds=1))
+    _poner_lectura(tmp, base - datetime.timedelta(minutes=10), [10.0, 10.2, 10.4, 4.0, 4.1, 4.2])
+    _poner_lectura(tmp, base + datetime.timedelta(minutes=20), [8.0, 8.2, 8.4, 5.0, 5.1, 5.2])
+    _poner_lectura(tmp, base + datetime.timedelta(minutes=21), [0.0, 25.5, 8.4, 0.0, 25.5, 5.2])
+    _poner_lectura(tmp, base + datetime.timedelta(minutes=70), [6.5, 6.7, 6.9, 5.8, 5.9, 6.0])
+    _poner_lectura(tmp, tarde + datetime.timedelta(minutes=10), [7.0, 7.1, 7.2, 5.4, 5.5, 5.6])
+    hoy = base.date().isoformat()
+    data = p.analisis_comandos(hoy, hoy, 60, ip)
+    assert data["hueco"] == 60
+    assert data["total"] == 3
+    assert len(data["grupos"]) == 2
+    g1 = data["grupos"][0]
+    assert g1["n"] == 2
+    assert [c["trama"] for c in g1["comandos"]] == ["STARCOOL:ZONA111", "INYECTOR:VALCO211"]
+    assert g1["comandos"][1]["hueco_s"] == 40 * 60
+    assert g1["inicio_gas"]["co2"][0] == 10.0
+    assert g1["fin_gas"]["co2"][0] == 6.5
+    assert g1["delta"]["co2"][0] == -3.5
+    assert g1["delta"]["o2"][0] == 1.8
+    assert g1["comandos"][0]["gases"]["co2"][0] == 10.0
+    assert g1["comandos"][0]["gases_despues"]["co2"][0] == 8.0
+    g2 = data["grupos"][1]
+    assert g2["n"] == 1 and g2["comandos"][0]["trama"] == "STARCOOL:ZONA222"
+    corto = p.analisis_comandos(hoy, hoy, 30, ip)
+    assert len(corto["grupos"]) == 3
+    ids = [c["id"] for c in g1["comandos"]]
+    guardado = p.guardar_comportamiento({
+        "nombre": "bajar el CO2 y subir el O2",
+        "ids": ids,
+        "hueco": 60,
+    }, "zgroup")
+    assert guardado["comportamiento"]["nombre"] == "bajar el CO2 y subir el O2"
+    assert guardado["comportamiento"]["ids"] == ids
+    assert len(p.comportamientos_pub()) == 1
+    otra = p.analisis_comandos(hoy, hoy, 60, ip)
+    assert otra["comportamientos"][0]["id"] == guardado["comportamiento"]["id"]
+    p.quitar_comportamiento(guardado["comportamiento"]["id"])
+    assert p.comportamientos_pub() == []
+    try:
+        p.guardar_comportamiento({"nombre": "", "ids": ids})
+        raise AssertionError("debía pedir nombre")
+    except PanelError as e:
+        assert e.status == 400
+    try:
+        p.analisis_comandos(hoy, hoy, 0, ip)
+        raise AssertionError("debía rechazar el hueco")
+    except PanelError as e:
+        assert e.status == 400
+
+
 def _probar():
     import shutil
     import tempfile
-    for fn in (_test_reconstruccion, _test_flecha, _test_cola, _test_historico, _test_comandos, _test_importar, _test_flujo, _test_corrida_proceso, _test_intervencion, _test_ripener, _test_union_api):
+    for fn in (_test_reconstruccion, _test_flecha, _test_cola, _test_historico, _test_comandos, _test_importar, _test_flujo, _test_corrida_proceso, _test_intervencion, _test_ripener, _test_union_api, _test_analisis_comandos):
         tmp = tempfile.mkdtemp()
         try:
             fn(tmp)
