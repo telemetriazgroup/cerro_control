@@ -1727,11 +1727,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             hasta = (consulta.get("hasta") or [hoy])[0]
             hueco = (consulta.get("hueco") or ["60"])[0]
             zona = (consulta.get("zona") or [None])[0]
+            ocultar_lecturas = (consulta.get("ocultar_lecturas") or [""])[0]
+            ocultar_archivados = (consulta.get("ocultar_archivados") or [""])[0]
             ip = (consulta.get("ip") or [None])[0]
             if ip:
                 ip = ip.strip() or None
             try:
-                self._json(200, panel.analisis_comandos(desde, hasta, hueco, ip, zona))
+                self._json(200, panel.analisis_comandos(
+                    desde, hasta, hueco, ip, zona,
+                    ocultar_lecturas=str(ocultar_lecturas).strip().lower() in ("1", "true", "si", "sí", "yes", "on"),
+                    ocultar_archivados=str(ocultar_archivados).strip().lower() in ("1", "true", "si", "sí", "yes", "on"),
+                ))
             except PanelError as e:
                 self._json(e.status, {"ok": False, "detalle": e.detalle})
         elif ruta == "/comportamientos":
@@ -1914,6 +1920,15 @@ class ApiHandler(BaseHTTPRequestHandler):
             elif ruta == "/comandos":
                 data = self._cuerpo_json()
                 self._json(200, {"ok": True, **panel.guardar_catalogo(data.get("comandos"))})
+            elif ruta == "/comandos/zona":
+                data = self._cuerpo_json()
+                self._json(200, {"ok": True, **panel.asignar_zona_trama(data.get("trama"), data.get("zona"), data.get("titulo") or "")})
+            elif ruta == "/comandos/archivar":
+                data = self._cuerpo_json()
+                archivado = data.get("archivado")
+                if archivado in (None, ""):
+                    archivado = True
+                self._json(200, {"ok": True, **panel.archivar_trama(data.get("trama"), bool(archivado), data.get("titulo") or "")})
             elif ruta == "/config":
                 data = self._cuerpo_json()
                 self._json(200, {"ok": True, "config": panel.actualizar(data)})

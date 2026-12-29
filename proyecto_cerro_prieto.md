@@ -20,7 +20,7 @@ Los roles guardados siguen siendo `administrador` y `monitoreo`. En pantalla se 
 Al iniciar sesión se abre el estatus en vivo: tarjetas del reefer y las tres zonas de CO₂ y O₂.
 
 - Monitor: En vivo e Histórico. En el histórico ve las dos gráficas, la tabla con lo más reciente arriba, y Excel o PDF.
-- Superadmin: además Serial, Comandos, Usuarios y Flujo de control. En Comandos, el catálogo asigna cada trama a una zona o la deja general. La pestaña de análisis agrupa las tramas por lapso, puede dejar solo las de una zona y muestra, en una gráfica por zona, cómo se movieron el CO₂ y el O₂ frente al setpoint de esa zona. En el histórico también ve el análisis y puede incorporar un txt del serial.
+- Superadmin: además Serial, Comandos, Usuarios y Flujo de control. En Comandos, el catálogo asigna cada trama a una zona o la deja general, y lista los comandos de cada zona. La pestaña de análisis agrupa las tramas por lapso, puede dejar solo las de una zona, ocultar las lecturas `ZONA111`, `ZONA222` y `ZONA333`, mover o archivar un comando, comparar el tiempo entre dos comandos y armar un borrador con el efecto de esa combinación sobre el CO₂ y el O₂. Cada zona tiene su gráfica frente al setpoint. En el histórico también ve el análisis y puede incorporar un txt del serial.
 
 ## Puertos
 

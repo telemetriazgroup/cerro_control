@@ -811,6 +811,97 @@ def _zona_filtro(valor):
     return n
 
 
+def _si_flag(valor):
+    return str(valor or "").strip().lower() in ("1", "true", "si", "sí", "yes", "on")
+
+
+def _es_lectura_zona(trama):
+    cuerpo = str(trama or "").strip().upper().split(":", 1)[-1]
+    return cuerpo in ("ZONA111", "ZONA222", "ZONA333")
+
+
+def _accion_comando(trama, titulo=""):
+    texto = str(trama or "").strip()
+    cuerpo = texto.upper().split(":", 1)[-1]
+    if _es_lectura_zona(texto):
+        zona = _ZONA_111.get(cuerpo.replace("ZONA", ""), 0)
+        return {
+            "clase": "lectura",
+            "lectura": True,
+            "gas": None,
+            "accion": f"Lee los sensores de la zona {zona}" if zona else "Lee los sensores de la zona",
+        }
+    if cuerpo == "VALCO200":
+        return {"clase": "valvula_co2", "lectura": False, "gas": "co2", "accion": "Cierra la válvula de CO₂"}
+    if cuerpo in ("VALCO211", "VALCO222", "VALCO233"):
+        zona = _ZONA_VALVULA[cuerpo]
+        return {"clase": "valvula_co2", "lectura": False, "gas": "co2", "accion": f"Abre la válvula de CO₂ de la zona {zona}"}
+    if cuerpo == "VALNITRO00":
+        return {"clase": "valvula_nitro", "lectura": False, "gas": "o2", "accion": "Cierra la válvula de nitrógeno"}
+    if cuerpo in ("VALNITRO111", "VALNITRO22", "VALNITRO33"):
+        zona = _ZONA_VALVULA[cuerpo]
+        return {"clase": "valvula_nitro", "lectura": False, "gas": "o2", "accion": f"Abre la válvula de nitrógeno de la zona {zona}"}
+    hallado = re.match(r"CMP(111|222|333)_(ON|OFF)$", cuerpo)
+    if hallado:
+        zona = _ZONA_111[hallado.group(1)]
+        verbo = "Enciende" if hallado.group(2) == "ON" else "Apaga"
+        return {"clase": "compresor", "lectura": False, "gas": None, "accion": f"{verbo} el compresor de la zona {zona}"}
+    hallado = re.match(r"CHF(111|222|333)$", cuerpo)
+    if hallado:
+        zona = _ZONA_111[hallado.group(1)]
+        return {"clase": "starcool", "lectura": False, "gas": None, "accion": f"Acciona el equipo de la zona {zona}"}
+    if cuerpo == "SLEEP":
+        return {"clase": "starcool", "lectura": False, "gas": None, "accion": "Pone el Starcool en reposo"}
+    if cuerpo in ("&O0", "&O1"):
+        return {"clase": "inyector", "lectura": False, "gas": None, "accion": "Cambia una salida del inyector"}
+    nombre = str(titulo or "").strip() or texto
+    return {"clase": "otro", "lectura": False, "gas": None, "accion": nombre}
+
+
+def _cuando_subio(puntos, gas, zona, inicio=None, fin=None, umbral=0.15):
+    i = int(zona) - 1
+    serie = []
+    for punto in puntos or []:
+        marca = _parse_iso(punto.get("t"))
+        if marca is None:
+            continue
+        if inicio and marca < inicio:
+            continue
+        if fin and marca > fin:
+            continue
+        vals = punto.get(gas) or []
+        if i >= len(vals) or vals[i] is None:
+            continue
+        serie.append((marca, float(vals[i])))
+    if len(serie) < 2:
+        return None
+    base = serie[0][1]
+    pico_t, pico_v = serie[0]
+    subio = None
+    for marca, valor in serie:
+        if valor > pico_v:
+            pico_t, pico_v = marca, valor
+        if subio is None and valor >= base + umbral:
+            subio = marca
+    return {
+        "inicio": round(base, 2),
+        "pico": round(pico_v, 2),
+        "delta": round(pico_v - base, 2),
+        "subio": subio.isoformat(timespec="seconds") if subio else None,
+        "subio_fecha": fmt_fecha(subio) if subio else None,
+        "pico_en": pico_t.isoformat(timespec="seconds"),
+        "pico_fecha": fmt_fecha(pico_t),
+    }
+
+
+def _subidas_grupo(puntos, inicio, fin):
+    salida = {"co2": {}, "o2": {}}
+    for gas in ("co2", "o2"):
+        for zona in (1, 2, 3):
+            salida[gas][str(zona)] = _cuando_subio(puntos, gas, zona, inicio, fin)
+    return salida
+
+
 def _comandos_con_zona(lista):
     salida = []
     for item in lista or []:
@@ -1345,10 +1436,74 @@ class Panel:
             trama = str(cmd.get("trama") or "").strip()
             if trama and trama not in mapa:
                 mapa[trama] = {
+                    "id": cmd.get("id") or "",
                     "titulo": cmd.get("titulo") or "",
                     "zona": _zona_comando(cmd),
+                    "archivado": bool(cmd.get("archivado")),
+                    "grupo": cmd.get("grupo") or "",
                 }
         return mapa
+
+    def _comando_por_trama_locked(self, trama):
+        for cmd in self.config.get("comandos") or []:
+            if str(cmd.get("trama") or "").strip() == trama:
+                return cmd
+        return None
+
+    def asignar_zona_trama(self, trama, zona, titulo=""):
+        trama = self._validar_trama(trama)
+        zona = _zona_numero(zona, estricto=True)
+        if zona is None:
+            raise PanelError(400, "la zona del comando es general, 1, 2 o 3")
+        titulo = str(titulo or "").strip()[:80]
+        with self._lock:
+            hallado = self._comando_por_trama_locked(trama)
+            if hallado is None:
+                comandos = list(self.config.get("comandos") or [])
+                if len(comandos) >= 80:
+                    raise PanelError(400, "hay demasiados comandos")
+                hallado = {
+                    "id": self._nuevo_cmd_id(),
+                    "grupo": "General",
+                    "titulo": titulo or trama,
+                    "descripcion": "",
+                    "trama": trama,
+                    "zona": zona,
+                    "archivado": False,
+                }
+                comandos.append(hallado)
+                self.config["comandos"] = comandos
+            else:
+                hallado["zona"] = zona
+            self.config["rev"] = int(self.config.get("rev") or 0) + 1
+            self._guardar_config()
+            return self._config_copy()
+
+    def archivar_trama(self, trama, archivado=True, titulo=""):
+        trama = self._validar_trama(trama)
+        titulo = str(titulo or "").strip()[:80]
+        with self._lock:
+            hallado = self._comando_por_trama_locked(trama)
+            if hallado is None:
+                comandos = list(self.config.get("comandos") or [])
+                if len(comandos) >= 80:
+                    raise PanelError(400, "hay demasiados comandos")
+                hallado = {
+                    "id": self._nuevo_cmd_id(),
+                    "grupo": "General",
+                    "titulo": titulo or trama,
+                    "descripcion": "",
+                    "trama": trama,
+                    "zona": _inferir_zona(trama, titulo),
+                    "archivado": bool(archivado),
+                }
+                comandos.append(hallado)
+                self.config["comandos"] = comandos
+            else:
+                hallado["archivado"] = bool(archivado)
+            self.config["rev"] = int(self.config.get("rev") or 0) + 1
+            self._guardar_config()
+            return self._config_copy()
 
     def _comandos_rango(self, inicio, fin, ip=None):
         filas = self._leer_comandos(inicio.date(), (fin - datetime.timedelta(seconds=1)).date())
@@ -1420,6 +1575,7 @@ class Panel:
             zona = meta.get("zona")
             if zona is None:
                 zona = _inferir_zona(trama, titulo)
+            accion = _accion_comando(trama, titulo)
             pub.update({
                 "n": i + 1,
                 "titulo": titulo,
@@ -1430,6 +1586,12 @@ class Panel:
                 "delta": _delta_gases(al_cmd, despues),
                 "hasta": siguiente.isoformat(timespec="seconds") if siguiente else None,
                 "hasta_fecha": fmt_fecha(siguiente),
+                "lectura": accion["lectura"],
+                "accion": accion["accion"],
+                "clase": accion["clase"],
+                "gas": accion["gas"],
+                "catalogo_id": meta.get("id") or "",
+                "archivado": bool(meta.get("archivado")),
             })
             comandos.append(pub)
             if marca is not None:
@@ -1454,13 +1616,16 @@ class Panel:
             "inicio_gas": inicio_gas,
             "fin_gas": fin_gas,
             "delta": _delta_gases(inicio_gas, fin_gas),
+            "subidas": _subidas_grupo(puntos, ventana_desde, ventana_hasta),
         }
 
-    def analisis_comandos(self, desde_s, hasta_s, hueco=None, ip=None, zona=None):
+    def analisis_comandos(self, desde_s, hasta_s, hueco=None, ip=None, zona=None, ocultar_lecturas=False, ocultar_archivados=False):
         inicio, fin, aviso = _rango_busqueda(desde_s, hasta_s)
         hueco_min = _hueco_minutos(hueco)
         hueco_s = hueco_min * 60
         zona_f = _zona_filtro(zona)
+        ocultar_lecturas = bool(ocultar_lecturas)
+        ocultar_archivados = bool(ocultar_archivados)
         if inicio < CORTE_LOCAL:
             nota = "El análisis de gases usa las lecturas locales del serial."
             aviso = nota if not aviso else f"{aviso} {nota}"
@@ -1470,17 +1635,21 @@ class Panel:
             comportamientos = self._comp_pub_locked()
             objetivos, origen_obj = self._objetivos_de(self._elegir(ip))
             objetivos = json.loads(json.dumps(objetivos))
-        if zona_f is not None:
-            filtradas = []
-            for item in filas:
-                trama = item.get("trama") or ""
-                meta = catalogo.get(trama) or {}
-                zona_cmd = meta.get("zona")
-                if zona_cmd is None:
-                    zona_cmd = _inferir_zona(trama, meta.get("titulo") or "")
-                if zona_cmd == zona_f:
-                    filtradas.append(item)
-            filas = filtradas
+        filtradas = []
+        for item in filas:
+            trama = item.get("trama") or ""
+            meta = catalogo.get(trama) or {}
+            zona_cmd = meta.get("zona")
+            if zona_cmd is None:
+                zona_cmd = _inferir_zona(trama, meta.get("titulo") or "")
+            if zona_f is not None and zona_cmd != zona_f:
+                continue
+            if ocultar_lecturas and _es_lectura_zona(trama):
+                continue
+            if ocultar_archivados and meta.get("archivado"):
+                continue
+            filtradas.append(item)
+        filas = filtradas
         grupos_raw = _agrupar_por_hueco(filas, hueco_s)
         ventanas = []
         for i, grupo in enumerate(grupos_raw):
@@ -1513,6 +1682,8 @@ class Panel:
             "hueco": hueco_min,
             "hueco_s": hueco_s,
             "zona": zona_f,
+            "ocultar_lecturas": ocultar_lecturas,
+            "ocultar_archivados": ocultar_archivados,
             "aviso": aviso,
             "total": len(filas),
             "grupos": grupos,
@@ -5100,6 +5271,14 @@ def _test_analisis_comandos(tmp):
     assert solo_z2["total"] == 1 and solo_z2["grupos"][0]["comandos"][0]["zona"] == 2
     corto = p.analisis_comandos(hoy, hoy, 30, ip)
     assert len(corto["grupos"]) == 3
+    assert g1["comandos"][0]["lectura"] is True
+    assert g1["comandos"][1]["accion"] == "Abre la válvula de CO₂ de la zona 1"
+    assert g1["subidas"]["co2"]["1"]["inicio"] == 10.0
+    assert g1["subidas"]["co2"]["1"]["pico"] == 10.0
+    assert g1["subidas"]["o2"]["1"]["subio"] is not None
+    sin_lectura = p.analisis_comandos(hoy, hoy, 60, ip, ocultar_lecturas=True)
+    assert sin_lectura["ocultar_lecturas"] is True
+    assert [c["trama"] for g in sin_lectura["grupos"] for c in g["comandos"]] == ["INYECTOR:VALCO211"]
     ids = [c["id"] for c in g1["comandos"]]
     guardado = p.guardar_comportamiento({
         "nombre": "bajar el CO2 y subir el O2",
@@ -5138,6 +5317,17 @@ def _test_analisis_comandos(tmp):
     ])
     assert guardado_cat["comandos"][0]["zona"] == 2
     assert guardado_cat["comandos"][1]["zona"] == 0
+    movido = p.asignar_zona_trama("INYECTOR:VALCO200", 1, "Cierre")
+    por_trama = {c["trama"]: c["zona"] for c in movido["comandos"]}
+    assert por_trama["INYECTOR:VALCO200"] == 1
+    otra_z1 = p.analisis_comandos(hoy, hoy, 60, ip, 1)
+    assert "INYECTOR:VALCO211" in [c["trama"] for g in otra_z1["grupos"] for c in g["comandos"]]
+    archivado = p.archivar_trama("INYECTOR:VALCO211")
+    assert any(c["trama"] == "INYECTOR:VALCO211" and c["archivado"] for c in archivado["comandos"])
+    sin_arch = p.analisis_comandos(hoy, hoy, 60, ip, ocultar_archivados=True)
+    assert all(c["trama"] != "INYECTOR:VALCO211" for g in sin_arch["grupos"] for c in g["comandos"])
+    p.archivar_trama("INYECTOR:VALCO211", False)
+    p.asignar_zona_trama("INYECTOR:VALCO200", 0, "Cierre")
 
 
 def _probar():

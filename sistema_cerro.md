@@ -180,11 +180,11 @@ El navegador las pide bajo `/cerroprieto/` para que el proxy inverso las reenví
 | GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango de atmósfera |
 | GET `/reporte-ripener?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango Ripener |
 | GET `/historial-comandos` | Solo superadmin |
-| GET `/analisis-comandos?desde=&hasta=&hueco=&zona=` | Solo superadmin. Agrupa comandos cuyo hueco no pasa `hueco` minutos (fábrica 60), adjunta la evolución de CO₂ y O₂ y los setpoints de cada zona. `zona` deja solo los comandos de esa zona, o los generales con `0` |
+| GET `/analisis-comandos?desde=&hasta=&hueco=&zona=&ocultar_lecturas=&ocultar_archivados=` | Solo superadmin. Agrupa comandos cuyo hueco no pasa `hueco` minutos (fábrica 60), adjunta la evolución de CO₂ y O₂, los setpoints y cuándo subió cada gas. `zona` deja solo los comandos de esa zona, o los generales con `0`. `ocultar_lecturas` saca `ZONA111`, `ZONA222` y `ZONA333`. Cada comando trae la acción que ejecutó |
 | GET y POST `/comportamientos`, POST `/comportamientos/quitar` | Solo superadmin. Guarda o quita un comportamiento armado con todos o algunos comandos de un grupo |
 | GET y POST `/flujo`, `/flujo/par`, `/flujo/secuencia`, `/flujo/regla`, `/flujo/proceso` y sus acciones | Flujo de control. El proceso de corrección espera dos lecturas y después cada comando hasta que el anterior salió. |
 | POST `/intervencion` y `/intervencion/quitar` | Ajuste que solo ve el monitor, en una hora, una zona y un gas. El administrador sigue viendo el dato principal y la diferencia. |
-| POST `/comando`, POST `/cola/cancelar`, POST `/comandos`, POST `/config` | Cola, catálogo y objetivos |
+| POST `/comando`, POST `/cola/cancelar`, POST `/comandos`, POST `/comandos/zona`, POST `/comandos/archivar`, POST `/config` | Cola, catálogo, zona o archivo de una trama, y objetivos |
 | GET y POST `/usuarios`, POST `/usuarios/quitar` | Cuentas |
 | POST `/archivos`, POST `/archivos/incorporar` | Subir un txt e incorporarlo. Tope 20 MB. Si ese día ya tiene lecturas, hace falta `reemplazar: true` |
 

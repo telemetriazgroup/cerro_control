@@ -95,7 +95,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
       {vista === "catalogo" && <>
       <section className="bloque catalogo">
         <h2>Catálogo</h2>
-        <p className="leyenda">Cada comando queda en una zona o como general. El análisis usa esa zona para ver cómo se mueven el CO₂ y el O₂. Archivar lo saca del serial y lo deja guardado aquí.</p>
+        <p className="leyenda">Cada comando queda en una zona o como general. El análisis lista los de cada zona, puede ocultar las lecturas ZONA111, ZONA222 y ZONA333, y usa esa separación para ver cómo se mueven el CO₂ y el O₂. Archivar lo saca del serial y lo deja guardado aquí.</p>
         <form className="rango" onSubmit={ev => {
           ev.preventDefault();
           if (!nuevo.titulo.trim() || !nuevo.trama.trim()) {
@@ -112,19 +112,28 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
           <CampoZona valor={nuevo.zona} onChange={zona => setNuevo({ ...nuevo, zona })} />
           <button className="primario" type="submit">Agregar</button>
         </form>
-        <div className="lista" style={{ marginTop: 14 }}>
-          {activos.map(cmd => (
-            <form className="fila" key={cmd.id} onSubmit={ev => { ev.preventDefault(); persistir(lista, "Comando guardado."); }}>
-              <label>Título<input value={cmd.titulo || ""} onChange={e => cambiar(cmd.id, "titulo", e.target.value)} /></label>
-              <label>Grupo<input value={cmd.grupo || ""} onChange={e => cambiar(cmd.id, "grupo", e.target.value)} /></label>
-              <label>Trama<input className="mono" value={cmd.trama || ""} onChange={e => cambiar(cmd.id, "trama", e.target.value)} /></label>
-              <label>Descripción<input value={cmd.descripcion || ""} onChange={e => cambiar(cmd.id, "descripcion", e.target.value)} /></label>
-              <CampoZona valor={cmd.zona} onChange={zona => cambiar(cmd.id, "zona", zona)} />
-              <button className="primario" type="submit">Guardar</button>
-              <button className="secundario" type="button" onClick={() => persistir(lista.map(c => c.id === cmd.id ? { ...c, archivado: true } : c), "Comando archivado.")}>Archivar</button>
-            </form>
-          ))}
-        </div>
+        {[0, 1, 2, 3].map(z => {
+          const deZona = activos.filter(c => zonaValor(c.zona) === z);
+          return (
+            <div className="zona-cmd" key={z} style={{ marginTop: 14 }}>
+              <h3>{z ? "Zona " + z : "General"} · {deZona.length}</h3>
+              {!deZona.length && <p className="leyenda">No hay comandos en esta zona.</p>}
+              <div className="lista">
+                {deZona.map(cmd => (
+                  <form className="fila" key={cmd.id} onSubmit={ev => { ev.preventDefault(); persistir(lista, "Comando guardado."); }}>
+                    <label>Título<input value={cmd.titulo || ""} onChange={e => cambiar(cmd.id, "titulo", e.target.value)} /></label>
+                    <label>Grupo<input value={cmd.grupo || ""} onChange={e => cambiar(cmd.id, "grupo", e.target.value)} /></label>
+                    <label>Trama<input className="mono" value={cmd.trama || ""} onChange={e => cambiar(cmd.id, "trama", e.target.value)} /></label>
+                    <label>Descripción<input value={cmd.descripcion || ""} onChange={e => cambiar(cmd.id, "descripcion", e.target.value)} /></label>
+                    <CampoZona valor={cmd.zona} onChange={zona => cambiar(cmd.id, "zona", zona)} />
+                    <button className="primario" type="submit">Guardar</button>
+                    <button className="secundario" type="button" onClick={() => persistir(lista.map(c => c.id === cmd.id ? { ...c, archivado: true } : c), "Comando archivado.")}>Archivar</button>
+                  </form>
+                ))}
+              </div>
+            </div>
+          );
+        })}
         {archivados.length > 0 && (
           <>
             <h3 className="kicker">Archivados</h3>

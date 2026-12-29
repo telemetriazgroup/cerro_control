@@ -9,8 +9,10 @@ const PRESETS = [
   "Subir el O₂",
   "Bajar el O₂",
   "Mantener la atmósfera",
+  "Enciende y apaga la válvula para elevar el CO₂",
 ];
 const ZONAS = [1, 2, 3];
+const CUBOS = [0, 1, 2, 3];
 const FABRICA = { co2: { 1: 8, 2: 10, 3: 12 }, o2: { 1: 4, 2: 4, 3: 8 } };
 
 function textoGas(gases) {
@@ -93,12 +95,98 @@ function seriesZona(zona, objetivos, on) {
   ];
 }
 
+function deltaGases(inicio, fin) {
+  const salida = { co2: [], o2: [] };
+  for (const gas of ["co2", "o2"]) {
+    const a = inicio?.[gas] || [];
+    const b = fin?.[gas] || [];
+    for (let i = 0; i < 3; i++) {
+      if (a[i] == null || b[i] == null) salida[gas].push(null);
+      else salida[gas].push(Math.round((Number(b[i]) - Number(a[i])) * 100) / 100);
+    }
+  }
+  return salida;
+}
+
+function cuandoSubio(puntos, gas, zona, desde, hasta, umbral = 0.15) {
+  const i = zona - 1;
+  const serie = [];
+  for (const punto of puntos || []) {
+    if (desde && punto.t < desde) continue;
+    if (hasta && punto.t > hasta) continue;
+    const v = (punto[gas] || [])[i];
+    if (v == null) continue;
+    serie.push({ t: punto.t, v: Number(v) });
+  }
+  if (serie.length < 2) return null;
+  const base = serie[0].v;
+  let pico = serie[0];
+  let subio = null;
+  for (const item of serie) {
+    if (item.v > pico.v) pico = item;
+    if (!subio && item.v >= base + umbral) subio = item;
+  }
+  return {
+    inicio: base,
+    pico: pico.v,
+    delta: Math.round((pico.v - base) * 100) / 100,
+    subio: subio?.t || null,
+    picoEn: pico.t,
+  };
+}
+
+function textoSubida(info, gas, zona) {
+  if (!info) return gas.toUpperCase() + " zona " + zona + ": sin serie en ese tramo.";
+  const nombre = gas === "co2" ? "CO₂" : "O₂";
+  if (!info.subio) {
+    return nombre + " zona " + zona + " partió en " + info.inicio.toFixed(1) + " y no subió en ese tramo.";
+  }
+  return nombre + " zona " + zona + " partió en " + info.inicio.toFixed(1) + ", empezó a subir en " + info.subio.replace("T", " ") + " y llegó a " + info.pico.toFixed(1) + ".";
+}
+
+function segundosEntre(a, b) {
+  if (!a?.t || !b?.t) return null;
+  return (new Date(b.t).getTime() - new Date(a.t).getTime()) / 1000;
+}
+
+function PasoComando({
+  c, elegido, onElegir, onZona, onArchivar, onDesde, onHasta, marcaDesde, marcaHasta, compacto,
+}) {
+  return (
+    <div className={"paso-tiempo" + (elegido ? " on" : "") + (c.lectura ? " lectura" : "")}>
+      <input type="checkbox" checked={!!elegido} onChange={e => onElegir(c.id, e.target.checked)} />
+      <div>
+        <strong>{c.n}. {c.titulo || c.trama}</strong>
+        <span className="mono">{c.trama}</span>
+        <span>{c.accion || "Comando"} · {textoZona(c.zona)} · {c.fecha} · {c.origen} · {c.respuesta || "sin respuesta"} · desde el anterior {huecoTexto(c.hueco_s)}</span>
+        {!compacto && <span>Al comando: {textoGas(c.gases)}</span>}
+        {!compacto && <span>Hasta {c.hasta_fecha || "el cierre"}: {textoGas(c.gases_despues)} · {textoDelta(c.delta)}</span>}
+        <div className="paso-acciones">
+          <label>Zona
+            <select value={zonaNumero(c.zona)} onChange={e => onZona(c, Number(e.target.value))}>
+              <option value={0}>General</option>
+              <option value={1}>Zona 1</option>
+              <option value={2}>Zona 2</option>
+              <option value={3}>Zona 3</option>
+            </select>
+          </label>
+          <button className="secundario" type="button" onClick={() => onArchivar(c)}>{c.archivado ? "Restaurar" : "Archivar"}</button>
+          <button className={"secundario" + (marcaDesde === c.id ? " activa-marca" : "")} type="button" onClick={() => onDesde(c.id)}>Desde</button>
+          <button className={"secundario" + (marcaHasta === c.id ? " activa-marca" : "")} type="button" onClick={() => onHasta(c.id)}>Hasta</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AnalisisComandos({ hoy, onAviso }) {
   const dia = hoy || new Date().toISOString().slice(0, 10);
   const [desde, setDesde] = useState(dia + "T00:00");
   const [hasta, setHasta] = useState(dia + "T23:00");
   const [hueco, setHueco] = useState(60);
   const [zona, setZona] = useState("");
+  const [ocultarLecturas, setOcultarLecturas] = useState(false);
+  const [ocultarArchivados, setOcultarArchivados] = useState(true);
   const [data, setData] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [grupoId, setGrupoId] = useState("");
@@ -107,6 +195,8 @@ export default function AnalisisComandos({ hoy, onAviso }) {
   const [nombreLibre, setNombreLibre] = useState("");
   const [seriesOn, setSeriesOn] = useState({});
   const [guardados, setGuardados] = useState([]);
+  const [compDesde, setCompDesde] = useState("");
+  const [compHasta, setCompHasta] = useState("");
 
   useEffect(() => {
     const base = hoy || dia;
@@ -114,19 +204,22 @@ export default function AnalisisComandos({ hoy, onAviso }) {
     const h = base + "T23:00";
     setDesde(d);
     setHasta(h);
-    buscar(d, h, hueco, zona);
+    buscar(d, h, hueco, zona, ocultarLecturas, ocultarArchivados);
   }, [hoy]);
 
-  async function buscar(d = desde, h = hasta, huecoMin = hueco, zonaSel = zona) {
+  async function buscar(d = desde, h = hasta, huecoMin = hueco, zonaSel = zona, lecturas = ocultarLecturas, archivados = ocultarArchivados, grupoPref = grupoId) {
     setCargando(true);
     try {
       const q = new URLSearchParams({ desde: d, hasta: h, hueco: String(huecoMin) });
       if (zonaSel !== "" && zonaSel != null) q.set("zona", String(zonaSel));
+      if (lecturas) q.set("ocultar_lecturas", "1");
+      if (archivados) q.set("ocultar_archivados", "1");
       const resp = await jget("/analisis-comandos?" + q.toString());
       setData(resp);
       setGuardados(resp.comportamientos || []);
-      const primero = (resp.grupos || [])[0];
-      abrirGrupo(primero);
+      const grupos = resp.grupos || [];
+      const elegido = grupos.find(g => g.id === grupoPref) || grupos[0];
+      abrirGrupo(elegido);
     } catch (e) { onAviso(e.message, true); }
     finally { setCargando(false); }
   }
@@ -135,12 +228,16 @@ export default function AnalisisComandos({ hoy, onAviso }) {
     if (!grupo) {
       setGrupoId("");
       setElegidos({});
+      setCompDesde("");
+      setCompHasta("");
       return;
     }
     setGrupoId(grupo.id);
     const mapa = {};
     (grupo.comandos || []).forEach(c => { mapa[c.id] = true; });
     setElegidos(mapa);
+    setCompDesde(grupo.comandos?.[0]?.id || "");
+    setCompHasta(grupo.comandos?.[grupo.comandos.length - 1]?.id || "");
   }
 
   const grupo = (data?.grupos || []).find(g => g.id === grupoId) || null;
@@ -156,8 +253,57 @@ export default function AnalisisComandos({ hoy, onAviso }) {
     fuerte: !!elegidos[c.id],
     color: elegidos[c.id] ? "#111827" : "#cbd5e1",
   })), [grupo, elegidos]);
-  const idsElegidos = (grupo?.comandos || []).filter(c => elegidos[c.id]).map(c => c.id);
+  const comandosElegidos = (grupo?.comandos || []).filter(c => elegidos[c.id]);
+  const idsElegidos = comandosElegidos.map(c => c.id);
   const nombre = preset === "otro" ? nombreLibre.trim() : preset;
+  const porZona = useMemo(() => {
+    const mapa = { 0: [], 1: [], 2: [], 3: [] };
+    (grupo?.comandos || []).forEach(c => { mapa[zonaNumero(c.zona)].push(c); });
+    return mapa;
+  }, [grupo]);
+
+  const cmdDesde = (grupo?.comandos || []).find(c => c.id === compDesde) || comandosElegidos[0] || null;
+  const cmdHasta = (grupo?.comandos || []).find(c => c.id === compHasta) || comandosElegidos[comandosElegidos.length - 1] || null;
+  const comparacion = useMemo(() => {
+    if (!grupo || !cmdDesde || !cmdHasta) return null;
+    const a = cmdDesde.t <= cmdHasta.t ? cmdDesde : cmdHasta;
+    const b = cmdDesde.t <= cmdHasta.t ? cmdHasta : cmdDesde;
+    const finGas = b.gases_despues || b.gases;
+    const subidas = [];
+    for (const z of ZONAS) {
+      subidas.push(textoSubida(cuandoSubio(grupo.puntos, "co2", z, a.t, b.hasta || b.t), "co2", z));
+      subidas.push(textoSubida(cuandoSubio(grupo.puntos, "o2", z, a.t, b.hasta || b.t), "o2", z));
+    }
+    const tramo = (grupo.comandos || []).filter(c => c.t >= a.t && c.t <= b.t);
+    return {
+      a, b,
+      segundos: segundosEntre(a, b),
+      delta: deltaGases(a.gases, finGas),
+      inicio: a.gases,
+      fin: finGas,
+      subidas,
+      acciones: tramo.map(c => c.n + ". " + (c.accion || c.trama)),
+    };
+  }, [grupo, cmdDesde, cmdHasta]);
+
+  const borrador = useMemo(() => {
+    if (!comandosElegidos.length) return null;
+    const primero = comandosElegidos[0];
+    const ultimo = comandosElegidos[comandosElegidos.length - 1];
+    return {
+      n: comandosElegidos.length,
+      segundos: segundosEntre(primero, ultimo),
+      delta: deltaGases(primero.gases, ultimo.gases_despues || ultimo.gases),
+      acciones: comandosElegidos.map((c, i) => {
+        const prev = i ? comandosElegidos[i - 1] : null;
+        const espera = prev ? segundosEntre(prev, c) : null;
+        return {
+          id: c.id,
+          texto: c.n + ". " + (c.accion || c.trama) + " · " + textoZona(c.zona) + (espera == null ? "" : " · " + huecoTexto(espera) + " después del anterior elegido"),
+        };
+      }),
+    };
+  }, [comandosElegidos]);
 
   async function guardar() {
     if (!idsElegidos.length) {
@@ -177,7 +323,7 @@ export default function AnalisisComandos({ hoy, onAviso }) {
         hasta,
       });
       setGuardados(resp.comportamientos || []);
-      onAviso("Comportamiento guardado.");
+      onAviso("Borrador guardado.");
     } catch (e) { onAviso(e.message, true); }
   }
 
@@ -189,13 +335,44 @@ export default function AnalisisComandos({ hoy, onAviso }) {
     } catch (e) { onAviso(e.message, true); }
   }
 
+  async function moverZona(cmd, zonaNueva) {
+    try {
+      await jpost("/comandos/zona", { trama: cmd.trama, zona: zonaNueva, titulo: cmd.titulo || cmd.trama });
+      onAviso("Comando pasado a " + textoZona(zonaNueva) + ".");
+      await buscar();
+    } catch (e) { onAviso(e.message, true); }
+  }
+
+  async function archivar(cmd) {
+    try {
+      const archivado = !cmd.archivado;
+      await jpost("/comandos/archivar", { trama: cmd.trama, titulo: cmd.titulo || cmd.trama, archivado });
+      onAviso(archivado ? "Comando archivado." : "Comando restaurado.");
+      await buscar();
+    } catch (e) { onAviso(e.message, true); }
+  }
+
+  function marcar(id, valor) {
+    setElegidos({ ...elegidos, [id]: valor });
+  }
+
+  const pasoProps = {
+    onElegir: marcar,
+    onZona: moverZona,
+    onArchivar: archivar,
+    onDesde: setCompDesde,
+    onHasta: setCompHasta,
+    marcaDesde: compDesde,
+    marcaHasta: compHasta,
+  };
+
   return (
     <>
       <section className="bloque">
         <div className="tope">
           <div>
             <h2>Análisis por tiempo</h2>
-            <p className="leyenda">Agrupa los comandos cuyo hueco no pasa el máximo. El valor de fábrica es 1 hora. Se puede dejar solo una zona, según lo asignado en el catálogo, para ver cómo esos comandos mueven el CO₂ y el O₂.</p>
+            <p className="leyenda">Primero se separan los comandos por zona. ZONA111, ZONA222 y ZONA333 leen sensores y se pueden ocultar para dejar solo los que mueven los gases. Después se compara el tiempo entre comandos y el efecto de esa combinación sobre el CO₂ y el O₂.</p>
           </div>
         </div>
         <form className="rango" onSubmit={ev => { ev.preventDefault(); buscar(); }}>
@@ -211,12 +388,22 @@ export default function AnalisisComandos({ hoy, onAviso }) {
               <option value="0">General</option>
             </select>
           </label>
+          <label className="check-linea">
+            <input type="checkbox" checked={ocultarLecturas} onChange={e => { setOcultarLecturas(e.target.checked); buscar(desde, hasta, hueco, zona, e.target.checked, ocultarArchivados); }} />
+            Ocultar lecturas de zona
+          </label>
+          <label className="check-linea">
+            <input type="checkbox" checked={ocultarArchivados} onChange={e => { setOcultarArchivados(e.target.checked); buscar(desde, hasta, hueco, zona, ocultarLecturas, e.target.checked); }} />
+            Ocultar archivados
+          </label>
           <button className="primario" type="submit" disabled={cargando}>{cargando ? "Buscando…" : "Agrupar"}</button>
         </form>
         {data && !cargando && (
           <p className="leyenda" style={{ marginTop: 10 }}>
             {data.desde} — {data.hasta} · {data.total} {data.total === 1 ? "comando" : "comandos"} · {data.grupos.length} {data.grupos.length === 1 ? "grupo" : "grupos"} · hueco {data.hueco} min
             {data.zona == null ? " · todas las zonas" : " · " + textoZona(data.zona)}
+            {data.ocultar_lecturas ? " · sin lecturas de zona" : ""}
+            {data.ocultar_archivados ? " · sin archivados" : ""}
             {data.aviso ? " · " + data.aviso : ""}
           </p>
         )}
@@ -297,8 +484,30 @@ export default function AnalisisComandos({ hoy, onAviso }) {
           <section className="bloque">
             <div className="tope">
               <div>
+                <h2>Comandos por zona</h2>
+                <p className="leyenda">Cada zona lista sus comandos. Desde aquí se pasa un comando de general a una zona, de una zona a general, o se archiva.</p>
+              </div>
+            </div>
+            <div className="zonas-cmd">
+              {CUBOS.map(z => (
+                <div className="zona-cmd" key={z}>
+                  <h3>{textoZona(z)} · {porZona[z].length}</h3>
+                  {!porZona[z].length && <p className="leyenda">No hay comandos en esta zona.</p>}
+                  <div className="linea-tiempo">
+                    {porZona[z].map(c => (
+                      <PasoComando key={c.id} c={c} elegido={elegidos[c.id]} compacto {...pasoProps} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="bloque">
+            <div className="tope">
+              <div>
                 <h2>Línea de tiempo</h2>
-                <p className="leyenda">Cada paso muestra el comando, su zona y cómo quedaron los gases hasta el siguiente. Se pueden elegir los de una zona sin marcarlos uno por uno.</p>
+                <p className="leyenda">El orden real muestra qué accionó cada comando y cuánto tiempo pasó desde el anterior. Desde y Hasta marcan el tramo a comparar.</p>
               </div>
               <div className="rango">
                 {[1, 2, 3, 0].map(z => (
@@ -310,6 +519,11 @@ export default function AnalisisComandos({ hoy, onAviso }) {
                 ))}
                 <button className="secundario" type="button" onClick={() => {
                   const mapa = {};
+                  grupo.comandos.forEach(c => { mapa[c.id] = !c.lectura; });
+                  setElegidos(mapa);
+                }}>Sin lecturas</button>
+                <button className="secundario" type="button" onClick={() => {
+                  const mapa = {};
                   grupo.comandos.forEach(c => { mapa[c.id] = true; });
                   setElegidos(mapa);
                 }}>Todos</button>
@@ -318,18 +532,38 @@ export default function AnalisisComandos({ hoy, onAviso }) {
             </div>
             <div className="linea-tiempo">
               {grupo.comandos.map(c => (
-                <label className={"paso-tiempo" + (elegidos[c.id] ? " on" : "")} key={c.id}>
-                  <input type="checkbox" checked={!!elegidos[c.id]} onChange={e => setElegidos({ ...elegidos, [c.id]: e.target.checked })} />
-                  <div>
-                    <strong>{c.n}. {c.titulo || c.trama}</strong>
-                    <span className="mono">{c.trama}</span>
-                    <span>{textoZona(c.zona)} · {c.fecha} · {c.origen} · {c.respuesta || "sin respuesta"} · hueco {huecoTexto(c.hueco_s)}</span>
-                    <span>Al comando: {textoGas(c.gases)}</span>
-                    <span>Hasta {c.hasta_fecha || "el cierre"}: {textoGas(c.gases_despues)} · {textoDelta(c.delta)}</span>
-                  </div>
-                </label>
+                <PasoComando key={c.id} c={c} elegido={elegidos[c.id]} {...pasoProps} />
               ))}
             </div>
+          </section>
+
+          {comparacion && (
+            <section className="bloque">
+              <h2>Comparación entre comandos</h2>
+              <p className="leyenda">
+                De {comparacion.a.n}. {comparacion.a.accion || comparacion.a.trama} a {comparacion.b.n}. {comparacion.b.accion || comparacion.b.trama}.
+                Pasaron {huecoTexto(comparacion.segundos)}.
+                Al primero {textoGas(comparacion.inicio)}. Al cierre del segundo {textoGas(comparacion.fin)}. Cambio {textoDelta(comparacion.delta)}.
+              </p>
+              <p className="leyenda">En ese tramo: {comparacion.acciones.join(" · ")}</p>
+              <div className="lista">
+                {comparacion.subidas.map(txt => <p className="leyenda" key={txt}>{txt}</p>)}
+              </div>
+            </section>
+          )}
+
+          <section className="bloque">
+            <h2>Borrador de comandos</h2>
+            <p className="leyenda">La selección queda como borrador del cambio: qué se accionó, cuánto tiempo hubo entre un comando y otro, y cómo se movieron los gases.</p>
+            {!borrador && <p className="leyenda">Elige los comandos que forman el cambio.</p>}
+            {borrador && (
+              <>
+                <p className="leyenda">{borrador.n} {borrador.n === 1 ? "comando" : "comandos"} · {huecoTexto(borrador.segundos)} entre el primero y el último · {textoDelta(borrador.delta)}</p>
+                <div className="lista">
+                  {borrador.acciones.map(item => <p className="leyenda" key={item.id}>{item.texto}</p>)}
+                </div>
+              </>
+            )}
             <form className="rango" style={{ marginTop: 16 }} onSubmit={ev => { ev.preventDefault(); guardar(); }}>
               <label>Comportamiento
                 <select value={preset} onChange={e => setPreset(e.target.value)}>
@@ -340,7 +574,7 @@ export default function AnalisisComandos({ hoy, onAviso }) {
               {preset === "otro" && (
                 <label>Nombre<input value={nombreLibre} onChange={e => setNombreLibre(e.target.value)} placeholder="Ej. bajar el CO₂ y subir el O₂" /></label>
               )}
-              <button className="primario" type="submit">Guardar selección</button>
+              <button className="primario" type="submit">Guardar borrador</button>
             </form>
           </section>
         </>
