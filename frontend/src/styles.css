@@ -271,6 +271,12 @@ th { color: var(--suave); font-weight: 600; font-size: 12px; position: sticky; t
 .paso-tiempo span { color: var(--suave); font-size: 13px; }
 .fila.comportamiento { justify-content: space-between; align-items: flex-start; }
 .fila.comportamiento > div { display: grid; gap: 4px; min-width: 0; }
+.graficas-zona { display: grid; gap: 18px; }
+.grafica-zona {
+  border: 1px solid var(--linea); border-radius: 12px; padding: 12px 14px; background: #fff;
+}
+.grafica-zona h3 { margin: 0 0 4px; font-size: 15px; }
+.grafica-zona.activa { border-color: #111; background: #f8fafc; }
 
 @media (max-width: 1100px) {
   .estatus, .rejilla { grid-template-columns: repeat(3, minmax(0, 1fr)); }

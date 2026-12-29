@@ -1726,11 +1726,12 @@ class ApiHandler(BaseHTTPRequestHandler):
             desde = (consulta.get("desde") or [hoy])[0]
             hasta = (consulta.get("hasta") or [hoy])[0]
             hueco = (consulta.get("hueco") or ["60"])[0]
+            zona = (consulta.get("zona") or [None])[0]
             ip = (consulta.get("ip") or [None])[0]
             if ip:
                 ip = ip.strip() or None
             try:
-                self._json(200, panel.analisis_comandos(desde, hasta, hueco, ip))
+                self._json(200, panel.analisis_comandos(desde, hasta, hueco, ip, zona))
             except PanelError as e:
                 self._json(e.status, {"ok": False, "detalle": e.detalle})
         elif ruta == "/comportamientos":

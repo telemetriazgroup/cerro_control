@@ -112,27 +112,32 @@ def _titulo_comando(clave, zona):
         return _TITULOS_ZONA[clave][int(zona) - 1]
     return _TITULOS_FIJOS.get(clave) or ""
 SEMILLA = [
-    ("Inyector", "Electro 0 · zona 1 · ventilador", "INYECTOR:&O0", "Salida &O0. El equipo responde INYECTOR_OK."),
-    ("Inyector", "Salida &O1", "INYECTOR:&O1", "Salida &O1. El equipo responde INYECTOR_OK."),
-    ("Inyector", "Relé 3 apagado · zona 2", "INYECTOR:&RELE3OFF", "Apaga el relé 3. El equipo responde INYECTOR_OK."),
-    ("Inyector", "Pedir estado", "INYECTOR:ESTADO?", "Pide el bitmap del inyector."),
-    ("Starcool", "Zona 111", "STARCOOL:ZONA111", "El equipo responde STARCOOL_OK."),
-    ("Starcool", "Zona 222", "STARCOOL:ZONA222", "El equipo responde STARCOOL_OK."),
-    ("Starcool", "Zona 333", "STARCOOL:ZONA333", "El equipo responde STARCOOL_OK."),
-    ("Starcool", "Sleep", "STARCOOL:SLEEP", "El equipo responde STARCOOL_OK."),
-    ("Starcool", "CMP222 on", "STARCOOL:CMP222_ON", "El equipo responde STARCOOL_OK."),
-    ("Starcool", "CMP222 off", "STARCOOL:CMP222_OFF", "El equipo responde STARCOOL_OK."),
-    ("Válvulas", "VALCO200", "INYECTOR:VALCO200", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALCO211", "INYECTOR:VALCO211", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALCO222", "INYECTOR:VALCO222", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALCO233", "INYECTOR:VALCO233", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALNITRO00", "INYECTOR:VALNITRO00", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALNITRO22", "INYECTOR:VALNITRO22", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALNITRO33", "INYECTOR:VALNITRO33", "El equipo responde INYECTOR_OK."),
-    ("Válvulas", "VALNITRO111", "INYECTOR:VALNITRO111", "El equipo responde INYECTOR_OK."),
-    ("Reefer", "Trama write 0, 3.5, 100", "REEFER:Trama_Write(0,3.5,100)", "El equipo responde REEFER_CAMBIO_OK."),
-    ("Reefer", "Trama write 10, 0, 1", "REEFER:Trama_Write(10,0,1)", "El equipo responde REEFER_CAMBIO_OK."),
+    ("Inyector", "Electro 0 · zona 1 · ventilador", "INYECTOR:&O0", "Salida &O0. El equipo responde INYECTOR_OK.", 1),
+    ("Inyector", "Salida &O1", "INYECTOR:&O1", "Salida &O1. El equipo responde INYECTOR_OK.", 0),
+    ("Inyector", "Relé 3 apagado · zona 2", "INYECTOR:&RELE3OFF", "Apaga el relé 3. El equipo responde INYECTOR_OK.", 2),
+    ("Inyector", "Pedir estado", "INYECTOR:ESTADO?", "Pide el bitmap del inyector.", 0),
+    ("Starcool", "Zona 111", "STARCOOL:ZONA111", "El equipo responde STARCOOL_OK.", 1),
+    ("Starcool", "Zona 222", "STARCOOL:ZONA222", "El equipo responde STARCOOL_OK.", 2),
+    ("Starcool", "Zona 333", "STARCOOL:ZONA333", "El equipo responde STARCOOL_OK.", 3),
+    ("Starcool", "Sleep", "STARCOOL:SLEEP", "El equipo responde STARCOOL_OK.", 0),
+    ("Starcool", "CMP222 on", "STARCOOL:CMP222_ON", "El equipo responde STARCOOL_OK.", 2),
+    ("Starcool", "CMP222 off", "STARCOOL:CMP222_OFF", "El equipo responde STARCOOL_OK.", 2),
+    ("Válvulas", "VALCO200", "INYECTOR:VALCO200", "El equipo responde INYECTOR_OK.", 0),
+    ("Válvulas", "VALCO211", "INYECTOR:VALCO211", "El equipo responde INYECTOR_OK.", 1),
+    ("Válvulas", "VALCO222", "INYECTOR:VALCO222", "El equipo responde INYECTOR_OK.", 2),
+    ("Válvulas", "VALCO233", "INYECTOR:VALCO233", "El equipo responde INYECTOR_OK.", 3),
+    ("Válvulas", "VALNITRO00", "INYECTOR:VALNITRO00", "El equipo responde INYECTOR_OK.", 0),
+    ("Válvulas", "VALNITRO22", "INYECTOR:VALNITRO22", "El equipo responde INYECTOR_OK.", 2),
+    ("Válvulas", "VALNITRO33", "INYECTOR:VALNITRO33", "El equipo responde INYECTOR_OK.", 3),
+    ("Válvulas", "VALNITRO111", "INYECTOR:VALNITRO111", "El equipo responde INYECTOR_OK.", 1),
+    ("Reefer", "Trama write 0, 3.5, 100", "REEFER:Trama_Write(0,3.5,100)", "El equipo responde REEFER_CAMBIO_OK.", 0),
+    ("Reefer", "Trama write 10, 0, 1", "REEFER:Trama_Write(10,0,1)", "El equipo responde REEFER_CAMBIO_OK.", 0),
 ]
+_ZONA_111 = {"111": 1, "222": 2, "333": 3}
+_ZONA_VALVULA = {
+    "VALCO211": 1, "VALCO222": 2, "VALCO233": 3,
+    "VALNITRO111": 1, "VALNITRO22": 2, "VALNITRO33": 3,
+}
 
 
 def _es_ciclo(texto):
@@ -754,6 +759,69 @@ def _salidas_fabrica():
     ]
 
 
+def _zona_numero(valor, estricto=False):
+    if valor in (None, ""):
+        return None
+    try:
+        n = int(valor)
+    except (TypeError, ValueError):
+        if estricto:
+            raise PanelError(400, "la zona del comando es general, 1, 2 o 3")
+        return None
+    if n not in (0, 1, 2, 3):
+        if estricto:
+            raise PanelError(400, "la zona del comando es general, 1, 2 o 3")
+        return None
+    return n
+
+
+def _inferir_zona(trama, titulo=""):
+    t = str(trama or "").strip().upper()
+    cuerpo = t.split(":", 1)[-1]
+    hallado = re.search(r"(?:ZONA|CHF|CMP)(111|222|333)", cuerpo)
+    if hallado:
+        return _ZONA_111[hallado.group(1)]
+    if cuerpo in _ZONA_VALVULA:
+        return _ZONA_VALVULA[cuerpo]
+    hallado = re.search(r"\bZ([123])(?:[_-]|$)", str(titulo or ""), re.I)
+    if hallado:
+        return int(hallado.group(1))
+    hallado = re.search(r"zona\s*([123])\b", str(titulo or ""), re.I)
+    if hallado:
+        return int(hallado.group(1))
+    return 0
+
+
+def _zona_comando(item):
+    if isinstance(item, dict) and "zona" in item:
+        n = _zona_numero(item.get("zona"))
+        if n is not None:
+            return n
+    trama = item.get("trama") if isinstance(item, dict) else ""
+    titulo = item.get("titulo") if isinstance(item, dict) else ""
+    return _inferir_zona(trama, titulo)
+
+
+def _zona_filtro(valor):
+    if valor in (None, "", "todas", "all"):
+        return None
+    n = _zona_numero(valor, estricto=True)
+    if n is None:
+        raise PanelError(400, "la zona del análisis es general, 1, 2 o 3")
+    return n
+
+
+def _comandos_con_zona(lista):
+    salida = []
+    for item in lista or []:
+        if not isinstance(item, dict):
+            continue
+        cmd = dict(item)
+        cmd["zona"] = _zona_comando(cmd)
+        salida.append(cmd)
+    return salida
+
+
 def _comandos_fabrica():
     return [
         {
@@ -762,8 +830,9 @@ def _comandos_fabrica():
             "titulo": titulo,
             "trama": trama,
             "descripcion": descripcion,
+            "zona": zona,
         }
-        for i, (grupo, titulo, trama, descripcion) in enumerate(SEMILLA, 1)
+        for i, (grupo, titulo, trama, descripcion, zona) in enumerate(SEMILLA, 1)
     ]
 
 
@@ -923,6 +992,10 @@ class Panel:
                     raise PanelError(400, "cada comando necesita un título")
                 descripcion = str(item.get("descripcion") or "").strip()[:400]
                 grupo = str(item.get("grupo") or "General").strip()[:40] or "General"
+                if "zona" in item and item.get("zona") not in (None, ""):
+                    zona = _zona_numero(item.get("zona"), estricto=True)
+                else:
+                    zona = _inferir_zona(trama, titulo)
                 ident = str(item.get("id") or "").strip()[:40]
                 if not ident or ident in vistos:
                     ident = self._nuevo_cmd_id()
@@ -933,6 +1006,7 @@ class Panel:
                     "titulo": titulo,
                     "descripcion": descripcion,
                     "trama": trama,
+                    "zona": zona,
                     "archivado": bool(item.get("archivado")),
                 })
             self.config["comandos"] = salida
@@ -1263,11 +1337,17 @@ class Panel:
         return cuerpo, tipo, nombre
 
     def _titulos_catalogo(self):
+        return {trama: meta["titulo"] for trama, meta in self._catalogo_por_trama().items()}
+
+    def _catalogo_por_trama(self):
         mapa = {}
         for cmd in self.config.get("comandos") or []:
             trama = str(cmd.get("trama") or "").strip()
             if trama and trama not in mapa:
-                mapa[trama] = cmd.get("titulo") or ""
+                mapa[trama] = {
+                    "titulo": cmd.get("titulo") or "",
+                    "zona": _zona_comando(cmd),
+                }
         return mapa
 
     def _comandos_rango(self, inicio, fin, ip=None):
@@ -1324,7 +1404,7 @@ class Panel:
                         paso *= 2
         return puntos
 
-    def _grupo_pub(self, ident, filas, titulos, puntos, ventana_desde, ventana_hasta):
+    def _grupo_pub(self, ident, filas, catalogo, puntos, ventana_desde, ventana_hasta):
         comandos = []
         previo = None
         for i, item in enumerate(filas):
@@ -1334,9 +1414,16 @@ class Panel:
             siguiente = _parse_iso(filas[i + 1].get("t")) if i + 1 < len(filas) else ventana_hasta
             al_cmd = _gases_de_punto(_punto_hasta(puntos, marca))
             despues = _gases_de_punto(_punto_hasta(puntos, siguiente))
+            trama = item.get("trama") or ""
+            meta = catalogo.get(trama) or {}
+            titulo = meta.get("titulo") or ""
+            zona = meta.get("zona")
+            if zona is None:
+                zona = _inferir_zona(trama, titulo)
             pub.update({
                 "n": i + 1,
-                "titulo": titulos.get(item.get("trama") or "") or "",
+                "titulo": titulo,
+                "zona": zona,
                 "hueco_s": hueco,
                 "gases": al_cmd,
                 "gases_despues": despues,
@@ -1369,17 +1456,31 @@ class Panel:
             "delta": _delta_gases(inicio_gas, fin_gas),
         }
 
-    def analisis_comandos(self, desde_s, hasta_s, hueco=None, ip=None):
+    def analisis_comandos(self, desde_s, hasta_s, hueco=None, ip=None, zona=None):
         inicio, fin, aviso = _rango_busqueda(desde_s, hasta_s)
         hueco_min = _hueco_minutos(hueco)
         hueco_s = hueco_min * 60
+        zona_f = _zona_filtro(zona)
         if inicio < CORTE_LOCAL:
             nota = "El análisis de gases usa las lecturas locales del serial."
             aviso = nota if not aviso else f"{aviso} {nota}"
         with self._lock:
             filas = self._comandos_rango(inicio, fin, ip)
-            titulos = self._titulos_catalogo()
+            catalogo = self._catalogo_por_trama()
             comportamientos = self._comp_pub_locked()
+            objetivos, origen_obj = self._objetivos_de(self._elegir(ip))
+            objetivos = json.loads(json.dumps(objetivos))
+        if zona_f is not None:
+            filtradas = []
+            for item in filas:
+                trama = item.get("trama") or ""
+                meta = catalogo.get(trama) or {}
+                zona_cmd = meta.get("zona")
+                if zona_cmd is None:
+                    zona_cmd = _inferir_zona(trama, meta.get("titulo") or "")
+                if zona_cmd == zona_f:
+                    filtradas.append(item)
+            filas = filtradas
         grupos_raw = _agrupar_por_hueco(filas, hueco_s)
         ventanas = []
         for i, grupo in enumerate(grupos_raw):
@@ -1405,16 +1506,19 @@ class Panel:
         for i, grupo in enumerate(grupos_raw):
             v0, v1 = ventanas[i]
             puntos = _puntos_entre(puntos_all, v0, v1)
-            grupos.append(self._grupo_pub(f"g{i + 1}", grupo, titulos, puntos, v0, v1))
+            grupos.append(self._grupo_pub(f"g{i + 1}", grupo, catalogo, puntos, v0, v1))
         return {
             "desde": inicio.isoformat(timespec="minutes"),
             "hasta": (fin - datetime.timedelta(seconds=1)).isoformat(timespec="seconds"),
             "hueco": hueco_min,
             "hueco_s": hueco_s,
+            "zona": zona_f,
             "aviso": aviso,
             "total": len(filas),
             "grupos": grupos,
             "comportamientos": comportamientos,
+            "objetivos": objetivos,
+            "objetivos_origen": origen_obj,
         }
 
     def _cargar_comp(self):
@@ -3260,6 +3364,7 @@ class Panel:
         data.setdefault("salidas", _salidas_fabrica())
         data.setdefault("etileno", {"nombre": "Etileno", "unidad": "", "nota": ""})
         data.setdefault("comandos", _comandos_fabrica())
+        data["comandos"] = _comandos_con_zona(data.get("comandos"))
         return data
 
     def _cargar_cola(self):
@@ -4968,11 +5073,15 @@ def _test_analisis_comandos(tmp):
     hoy = base.date().isoformat()
     data = p.analisis_comandos(hoy, hoy, 60, ip)
     assert data["hueco"] == 60
+    assert data["objetivos"]["co2"]["1"] == 8.0
+    assert data["objetivos"]["o2"]["3"] == 8.0
+    assert data["zona"] is None
     assert data["total"] == 3
     assert len(data["grupos"]) == 2
     g1 = data["grupos"][0]
     assert g1["n"] == 2
     assert [c["trama"] for c in g1["comandos"]] == ["STARCOOL:ZONA111", "INYECTOR:VALCO211"]
+    assert [c["zona"] for c in g1["comandos"]] == [1, 1]
     assert g1["comandos"][1]["hueco_s"] == 40 * 60
     assert g1["inicio_gas"]["co2"][0] == 10.0
     assert g1["fin_gas"]["co2"][0] == 6.5
@@ -4982,6 +5091,13 @@ def _test_analisis_comandos(tmp):
     assert g1["comandos"][0]["gases_despues"]["co2"][0] == 8.0
     g2 = data["grupos"][1]
     assert g2["n"] == 1 and g2["comandos"][0]["trama"] == "STARCOOL:ZONA222"
+    assert g2["comandos"][0]["zona"] == 2
+    solo_z1 = p.analisis_comandos(hoy, hoy, 60, ip, 1)
+    assert solo_z1["zona"] == 1
+    assert solo_z1["total"] == 2
+    assert [c["trama"] for g in solo_z1["grupos"] for c in g["comandos"]] == ["STARCOOL:ZONA111", "INYECTOR:VALCO211"]
+    solo_z2 = p.analisis_comandos(hoy, hoy, 60, ip, "2")
+    assert solo_z2["total"] == 1 and solo_z2["grupos"][0]["comandos"][0]["zona"] == 2
     corto = p.analisis_comandos(hoy, hoy, 30, ip)
     assert len(corto["grupos"]) == 3
     ids = [c["id"] for c in g1["comandos"]]
@@ -5007,6 +5123,21 @@ def _test_analisis_comandos(tmp):
         raise AssertionError("debía rechazar el hueco")
     except PanelError as e:
         assert e.status == 400
+    try:
+        p.analisis_comandos(hoy, hoy, 60, ip, 9)
+        raise AssertionError("debía rechazar la zona")
+    except PanelError as e:
+        assert e.status == 400
+    cmds = p._config_copy()["comandos"]
+    por_trama = {c["trama"]: c["zona"] for c in cmds}
+    assert por_trama["STARCOOL:ZONA111"] == 1
+    assert por_trama["INYECTOR:VALCO222"] == 2
+    guardado_cat = p.guardar_catalogo([
+        {"id": "c1", "titulo": "Z2_CO2", "trama": "INYECTOR:VALCO222", "grupo": "CO2", "descripcion": "", "zona": 2},
+        {"titulo": "Cierre", "trama": "INYECTOR:VALCO200", "grupo": "CO2", "descripcion": ""},
+    ])
+    assert guardado_cat["comandos"][0]["zona"] == 2
+    assert guardado_cat["comandos"][1]["zona"] == 0
 
 
 def _probar():

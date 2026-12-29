@@ -2,14 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import Chart from "./Chart.jsx";
 import { jget, jpost } from "./api.js";
 
-const GASES = [
-  ["co2", 0, "CO₂ zona 1", "#1b7f4a"],
-  ["co2", 1, "CO₂ zona 2", "#3d9b68"],
-  ["co2", 2, "CO₂ zona 3", "#8fbf7a"],
-  ["o2", 0, "O₂ zona 1", "#2563eb"],
-  ["o2", 1, "O₂ zona 2", "#60a5fa"],
-  ["o2", 2, "O₂ zona 3", "#93c5fd"],
-];
 const PRESETS = [
   "Bajar el CO₂ y subir el O₂",
   "Subir el CO₂",
@@ -18,6 +10,8 @@ const PRESETS = [
   "Bajar el O₂",
   "Mantener la atmósfera",
 ];
+const ZONAS = [1, 2, 3];
+const FABRICA = { co2: { 1: 8, 2: 10, 3: 12 }, o2: { 1: 4, 2: 4, 3: 8 } };
 
 function textoGas(gases) {
   const g = gases || {};
@@ -52,18 +46,66 @@ function huecoTexto(seg) {
   return m ? h + " h " + m + " min" : h + " h";
 }
 
+function setZona(objetivos, gas, zona) {
+  const v = objetivos?.[gas]?.[String(zona)] ?? objetivos?.[gas]?.[zona] ?? FABRICA[gas][zona];
+  return v == null || v === "" ? null : Number(v);
+}
+
+function ultimoGas(puntos, gas, i) {
+  for (let k = (puntos || []).length - 1; k >= 0; k--) {
+    const v = (puntos[k][gas] || [])[i];
+    if (v != null) return v;
+  }
+  return null;
+}
+
+function distanciaSet(puntos, zona, objetivos) {
+  const i = zona - 1;
+  const co2 = ultimoGas(puntos, "co2", i);
+  const o2 = ultimoGas(puntos, "o2", i);
+  const setCo2 = setZona(objetivos, "co2", zona);
+  const setO2 = setZona(objetivos, "o2", zona);
+  const partes = [];
+  if (co2 != null && setCo2 != null) partes.push("CO₂ a " + Math.abs(co2 - setCo2).toFixed(1) + " del set " + setCo2);
+  if (o2 != null && setO2 != null) partes.push("O₂ a " + Math.abs(o2 - setO2).toFixed(1) + " del set " + setO2);
+  return partes.length ? partes.join(". ") + "." : "Sin lectura de esa zona en la ventana.";
+}
+
+function zonaNumero(valor) {
+  const n = Number(valor);
+  return n === 1 || n === 2 || n === 3 ? n : 0;
+}
+
+function textoZona(valor) {
+  const n = zonaNumero(valor);
+  return n ? "Zona " + n : "General";
+}
+
+function seriesZona(zona, objetivos, on) {
+  const i = zona - 1;
+  const setCo2 = setZona(objetivos, "co2", zona);
+  const setO2 = setZona(objetivos, "o2", zona);
+  return [
+    { id: "z" + zona + "co2", label: "CO₂ zona " + zona, color: "#1b7f4a", on: on["z" + zona + "co2"] !== false, pick: p => (p.co2 || [])[i] },
+    { id: "z" + zona + "o2", label: "O₂ zona " + zona, color: "#2563eb", on: on["z" + zona + "o2"] !== false, pick: p => (p.o2 || [])[i] },
+    { id: "z" + zona + "setco2", label: "Set CO₂ " + (setCo2 == null ? "—" : setCo2), color: "#14532d", on: on["z" + zona + "setco2"] !== false, plano: true, pick: () => setCo2 },
+    { id: "z" + zona + "seto2", label: "Set O₂ " + (setO2 == null ? "—" : setO2), color: "#1e3a8a", on: on["z" + zona + "seto2"] !== false, plano: true, pick: () => setO2 },
+  ];
+}
+
 export default function AnalisisComandos({ hoy, onAviso }) {
   const dia = hoy || new Date().toISOString().slice(0, 10);
   const [desde, setDesde] = useState(dia + "T00:00");
   const [hasta, setHasta] = useState(dia + "T23:00");
   const [hueco, setHueco] = useState(60);
+  const [zona, setZona] = useState("");
   const [data, setData] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [grupoId, setGrupoId] = useState("");
   const [elegidos, setElegidos] = useState({});
   const [preset, setPreset] = useState(PRESETS[0]);
   const [nombreLibre, setNombreLibre] = useState("");
-  const [gasesOn, setGasesOn] = useState(() => Object.fromEntries(GASES.map(g => [g[0] + g[1], true])));
+  const [seriesOn, setSeriesOn] = useState({});
   const [guardados, setGuardados] = useState([]);
 
   useEffect(() => {
@@ -72,13 +114,14 @@ export default function AnalisisComandos({ hoy, onAviso }) {
     const h = base + "T23:00";
     setDesde(d);
     setHasta(h);
-    buscar(d, h, hueco);
+    buscar(d, h, hueco, zona);
   }, [hoy]);
 
-  async function buscar(d = desde, h = hasta, huecoMin = hueco) {
+  async function buscar(d = desde, h = hasta, huecoMin = hueco, zonaSel = zona) {
     setCargando(true);
     try {
       const q = new URLSearchParams({ desde: d, hasta: h, hueco: String(huecoMin) });
+      if (zonaSel !== "" && zonaSel != null) q.set("zona", String(zonaSel));
       const resp = await jget("/analisis-comandos?" + q.toString());
       setData(resp);
       setGuardados(resp.comportamientos || []);
@@ -101,13 +144,12 @@ export default function AnalisisComandos({ hoy, onAviso }) {
   }
 
   const grupo = (data?.grupos || []).find(g => g.id === grupoId) || null;
-  const series = useMemo(() => GASES.map(g => ({
-    id: g[0] + g[1],
-    label: g[2],
-    color: g[3],
-    on: gasesOn[g[0] + g[1]] !== false,
-    pick: p => (p[g[0]] || [])[g[1]],
-  })), [gasesOn]);
+  const objetivos = data?.objetivos || FABRICA;
+  const textoObj = data?.objetivos_origen === "equipo"
+    ? "Consigna del equipo."
+    : data?.objetivos_origen === "panel"
+      ? "Guardados en el panel."
+      : "Valores de fábrica hasta que se guarden.";
   const marcas = useMemo(() => (grupo?.comandos || []).map(c => ({
     t: c.t,
     label: String(c.n),
@@ -153,18 +195,28 @@ export default function AnalisisComandos({ hoy, onAviso }) {
         <div className="tope">
           <div>
             <h2>Análisis por tiempo</h2>
-            <p className="leyenda">Agrupa los comandos cuyo hueco no pasa el máximo. El valor de fábrica es 1 hora. Cada grupo muestra cómo se movieron el CO₂ y el O₂.</p>
+            <p className="leyenda">Agrupa los comandos cuyo hueco no pasa el máximo. El valor de fábrica es 1 hora. Se puede dejar solo una zona, según lo asignado en el catálogo, para ver cómo esos comandos mueven el CO₂ y el O₂.</p>
           </div>
         </div>
         <form className="rango" onSubmit={ev => { ev.preventDefault(); buscar(); }}>
           <label>Desde<input type="datetime-local" step="3600" value={desde} onChange={e => setDesde(e.target.value)} /></label>
           <label>Hasta<input type="datetime-local" step="3600" value={hasta} onChange={e => setHasta(e.target.value)} /></label>
           <label>Hueco máximo (min)<input type="number" min="1" max="1440" value={hueco} onChange={e => setHueco(e.target.value)} /></label>
+          <label>Zona
+            <select value={zona} onChange={e => setZona(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="1">Zona 1</option>
+              <option value="2">Zona 2</option>
+              <option value="3">Zona 3</option>
+              <option value="0">General</option>
+            </select>
+          </label>
           <button className="primario" type="submit" disabled={cargando}>{cargando ? "Buscando…" : "Agrupar"}</button>
         </form>
         {data && !cargando && (
           <p className="leyenda" style={{ marginTop: 10 }}>
             {data.desde} — {data.hasta} · {data.total} {data.total === 1 ? "comando" : "comandos"} · {data.grupos.length} {data.grupos.length === 1 ? "grupo" : "grupos"} · hueco {data.hueco} min
+            {data.zona == null ? " · todas las zonas" : " · " + textoZona(data.zona)}
             {data.aviso ? " · " + data.aviso : ""}
           </p>
         )}
@@ -200,19 +252,43 @@ export default function AnalisisComandos({ hoy, onAviso }) {
             <h2>Evolución del grupo</h2>
             <p className="leyenda">
               Ventana {grupo.ventana_desde_fecha} → {grupo.ventana_hasta_fecha}. Las líneas verticales marcan cada comando.
+              Cada zona va en su gráfica, con el set de CO₂ y de O₂ en línea punteada. {textoObj}
               Al inicio {textoGas(grupo.inicio_gas)}. Al cierre {textoGas(grupo.fin_gas)}. Cambio {textoDelta(grupo.delta)}.
             </p>
-            <div className="series gases-analisis" style={{ marginBottom: 10 }}>
-              {GASES.map(g => (
-                <label key={g[0] + g[1]}>
-                  <input type="checkbox" checked={gasesOn[g[0] + g[1]] !== false} onChange={e => setGasesOn({ ...gasesOn, [g[0] + g[1]]: e.target.checked })} />
-                  <span className="muestra" style={{ background: g[3] }} />
-                  {g[2]}
-                </label>
-              ))}
-            </div>
             {grupo.puntos?.length ? (
-              <Chart puntos={grupo.puntos} series={series} modo="gas" titulo="CO₂ y O₂ durante el grupo" archivo={"grupo-" + grupo.id} marcas={marcas} />
+              <div className="graficas-zona">
+                {ZONAS.map(zona => {
+                  const series = seriesZona(zona, objetivos, seriesOn);
+                  return (
+                    <div className={"grafica-zona" + (zonaNumero(data.zona) === zona ? " activa" : "")} key={zona}>
+                      <h3>Zona {zona}</h3>
+                      <p className="leyenda">{distanciaSet(grupo.puntos, zona, objetivos)}</p>
+                      <div className="series gases-analisis">
+                        {series.map(s => (
+                          <label key={s.id}>
+                            <input type="checkbox" checked={s.on} onChange={e => setSeriesOn({ ...seriesOn, [s.id]: e.target.checked })} />
+                            <span className="muestra" style={{ background: s.color }} />
+                            {s.label}
+                          </label>
+                        ))}
+                      </div>
+                      <Chart
+                        puntos={grupo.puntos}
+                        series={series}
+                        modo="gas"
+                        titulo={"CO₂ y O₂ de la zona " + zona + " frente a su set"}
+                        archivo={"grupo-" + grupo.id + "-zona-" + zona}
+                        marcas={marcas.map(m => {
+                          const cmd = (grupo.comandos || []).find(c => String(c.n) === String(m.label));
+                          const deZona = zonaNumero(cmd?.zona) === zona;
+                          return { ...m, fuerte: m.fuerte && (data.zona != null || deZona), color: deZona || data.zona != null ? m.color : "#cbd5e1" };
+                        })}
+                        alto={320}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <p className="leyenda">No hay lecturas de gas en la ventana de este grupo.</p>
             )}
@@ -222,9 +298,16 @@ export default function AnalisisComandos({ hoy, onAviso }) {
             <div className="tope">
               <div>
                 <h2>Línea de tiempo</h2>
-                <p className="leyenda">Cada paso muestra el comando y cómo quedaron los gases hasta el siguiente. Marca todos o algunos para definir el comportamiento.</p>
+                <p className="leyenda">Cada paso muestra el comando, su zona y cómo quedaron los gases hasta el siguiente. Se pueden elegir los de una zona sin marcarlos uno por uno.</p>
               </div>
               <div className="rango">
+                {[1, 2, 3, 0].map(z => (
+                  <button className="secundario" type="button" key={z} onClick={() => {
+                    const mapa = {};
+                    grupo.comandos.forEach(c => { mapa[c.id] = zonaNumero(c.zona) === z; });
+                    setElegidos(mapa);
+                  }}>{z ? "Zona " + z : "Generales"}</button>
+                ))}
                 <button className="secundario" type="button" onClick={() => {
                   const mapa = {};
                   grupo.comandos.forEach(c => { mapa[c.id] = true; });
@@ -240,7 +323,7 @@ export default function AnalisisComandos({ hoy, onAviso }) {
                   <div>
                     <strong>{c.n}. {c.titulo || c.trama}</strong>
                     <span className="mono">{c.trama}</span>
-                    <span>{c.fecha} · {c.origen} · {c.respuesta || "sin respuesta"} · hueco {huecoTexto(c.hueco_s)}</span>
+                    <span>{textoZona(c.zona)} · {c.fecha} · {c.origen} · {c.respuesta || "sin respuesta"} · hueco {huecoTexto(c.hueco_s)}</span>
                     <span>Al comando: {textoGas(c.gases)}</span>
                     <span>Hasta {c.hasta_fecha || "el cierre"}: {textoGas(c.gases_despues)} · {textoDelta(c.delta)}</span>
                   </div>

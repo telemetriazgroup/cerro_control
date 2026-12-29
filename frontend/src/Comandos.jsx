@@ -2,7 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { jget, jpost, ruta } from "./api.js";
 import AnalisisComandos from "./AnalisisComandos.jsx";
 
-const VACIO = { titulo: "", grupo: "General", trama: "", descripcion: "" };
+const VACIO = { titulo: "", grupo: "General", trama: "", descripcion: "", zona: 0 };
+
+function zonaValor(valor) {
+  const n = Number(valor);
+  return n === 1 || n === 2 || n === 3 ? n : 0;
+}
+
+function CampoZona({ valor, onChange }) {
+  return (
+    <label>Zona
+      <select value={zonaValor(valor)} onChange={e => onChange(zonaValor(e.target.value))}>
+        <option value={0}>General</option>
+        <option value={1}>Zona 1</option>
+        <option value={2}>Zona 2</option>
+        <option value={3}>Zona 3</option>
+      </select>
+    </label>
+  );
+}
 
 export default function Comandos({ comandos, cola, hoy, onAviso }) {
   const dia = hoy || new Date().toISOString().slice(0, 10);
@@ -77,7 +95,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
       {vista === "catalogo" && <>
       <section className="bloque catalogo">
         <h2>Catálogo</h2>
-        <p className="leyenda">Editar cambia el título, el grupo o la trama. Archivar lo saca del serial y lo deja guardado aquí.</p>
+        <p className="leyenda">Cada comando queda en una zona o como general. El análisis usa esa zona para ver cómo se mueven el CO₂ y el O₂. Archivar lo saca del serial y lo deja guardado aquí.</p>
         <form className="rango" onSubmit={ev => {
           ev.preventDefault();
           if (!nuevo.titulo.trim() || !nuevo.trama.trim()) {
@@ -91,6 +109,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
           <label>Grupo<input value={nuevo.grupo} onChange={e => setNuevo({ ...nuevo, grupo: e.target.value })} /></label>
           <label>Trama<input className="mono" value={nuevo.trama} onChange={e => setNuevo({ ...nuevo, trama: e.target.value })} placeholder="INYECTOR:ESTADO?" /></label>
           <label>Descripción<input value={nuevo.descripcion} onChange={e => setNuevo({ ...nuevo, descripcion: e.target.value })} /></label>
+          <CampoZona valor={nuevo.zona} onChange={zona => setNuevo({ ...nuevo, zona })} />
           <button className="primario" type="submit">Agregar</button>
         </form>
         <div className="lista" style={{ marginTop: 14 }}>
@@ -100,6 +119,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
               <label>Grupo<input value={cmd.grupo || ""} onChange={e => cambiar(cmd.id, "grupo", e.target.value)} /></label>
               <label>Trama<input className="mono" value={cmd.trama || ""} onChange={e => cambiar(cmd.id, "trama", e.target.value)} /></label>
               <label>Descripción<input value={cmd.descripcion || ""} onChange={e => cambiar(cmd.id, "descripcion", e.target.value)} /></label>
+              <CampoZona valor={cmd.zona} onChange={zona => cambiar(cmd.id, "zona", zona)} />
               <button className="primario" type="submit">Guardar</button>
               <button className="secundario" type="button" onClick={() => persistir(lista.map(c => c.id === cmd.id ? { ...c, archivado: true } : c), "Comando archivado.")}>Archivar</button>
             </form>
@@ -113,6 +133,7 @@ export default function Comandos({ comandos, cola, hoy, onAviso }) {
                 <div className="fila" key={cmd.id}>
                   <strong>{cmd.titulo}</strong>
                   <span className="mono">{cmd.trama}</span>
+                  <span>{zonaValor(cmd.zona) ? "Zona " + zonaValor(cmd.zona) : "General"}</span>
                   <button className="secundario" type="button" onClick={() => persistir(lista.map(c => c.id === cmd.id ? { ...c, archivado: false } : c), "Comando restaurado.")}>Restaurar</button>
                 </div>
               ))}

@@ -127,7 +127,7 @@ Orden: power, set point, suministro, retorno, evaporador, condensador, USDA 1–
 
 ### `panel_config.json`
 
-Objetivos por zona, si están fijados, el catálogo de comandos (`id`, `grupo`, `titulo`, `trama`, `descripcion`), el significado de cada campo de `STARCOOL_SALIDAS` y el nombre del etileno.
+Objetivos por zona, si están fijados, el catálogo de comandos (`id`, `grupo`, `titulo`, `trama`, `descripcion`, `zona`), el significado de cada campo de `STARCOOL_SALIDAS` y el nombre del etileno. `zona` es 1, 2 o 3, o 0 si el comando es general. Si un catálogo anterior no trae zona, se toma de la trama o del título.
 
 ### `cola_comandos.json`
 
@@ -180,7 +180,7 @@ El navegador las pide bajo `/cerroprieto/` para que el proxy inverso las reenví
 | GET `/reporte?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango de atmósfera |
 | GET `/reporte-ripener?desde=&hasta=&formato=xlsx\|pdf` | Archivo del rango Ripener |
 | GET `/historial-comandos` | Solo superadmin |
-| GET `/analisis-comandos?desde=&hasta=&hueco=` | Solo superadmin. Agrupa comandos cuyo hueco no pasa `hueco` minutos (fábrica 60) y adjunta la evolución de CO₂ y O₂ |
+| GET `/analisis-comandos?desde=&hasta=&hueco=&zona=` | Solo superadmin. Agrupa comandos cuyo hueco no pasa `hueco` minutos (fábrica 60), adjunta la evolución de CO₂ y O₂ y los setpoints de cada zona. `zona` deja solo los comandos de esa zona, o los generales con `0` |
 | GET y POST `/comportamientos`, POST `/comportamientos/quitar` | Solo superadmin. Guarda o quita un comportamiento armado con todos o algunos comandos de un grupo |
 | GET y POST `/flujo`, `/flujo/par`, `/flujo/secuencia`, `/flujo/regla`, `/flujo/proceso` y sus acciones | Flujo de control. El proceso de corrección espera dos lecturas y después cada comando hasta que el anterior salió. |
 | POST `/intervencion` y `/intervencion/quitar` | Ajuste que solo ve el monitor, en una hora, una zona y un gas. El administrador sigue viendo el dato principal y la diferencia. |
